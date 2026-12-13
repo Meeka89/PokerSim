@@ -129,7 +129,7 @@ describe('Store', () => {
     store.close();
 
     store = new Store(file);
-    expect(store.schemaVersion()).toBe(26);
+    expect(store.schemaVersion()).toBe(27);
     const loaded = store.getHand('hand-1');
     expect(loaded?.revision).toBe(2);
     expect(loaded?.hand.actions).toEqual([{ seat: 3, type: 'fold' }, { seat: 4, type: 'raise', to: 300 }]);

@@ -351,6 +351,17 @@ Step 4 of the audit's order. The player mostly logs losing hands, so this keeps 
 
 **Known limits.** The library still shows each hand's net result, so a hand's outcome is visible there before it is reconsidered. A logged opponent is modeled by the type set on the seat, which is an assumption. Multiway and non-closing postflop decisions still have no verdict.
 
+## Six-handed deep tournament charts — December 12, 2026 ✅ (verified 2026-12-12)
+
+Six-handed tournaments had opening, open-defense and 3-bet charts only up to 25 BB, so a 50 BB six-handed decision was graded against the 25 BB chart as a large approximation, and bots opened 25 BB ranges.
+
+- **Coverage.** 111 six-handed charts at 35, 50 and 100 BB, each copied from the seven-handed chart for the seat with the same players still to act (7-max LJ becomes 6-max UTG; 7-max UTG has no copy). The 35 BB calls against 3-bet shoves keep their equity-based ranges. Schema 27 inserts them as new charts and leaves any spot that already holds a player's chart alone.
+- **Simulation.** New six-handed hands at those depths pin the new charts, so bots that follow the study charts play deep ranges. Hands already in progress keep their pinned revisions.
+
+**Verified.** 348 automated tests, the type check and the production build pass. A new test checks the seat mapping, the frequencies against the seven-handed source, an exact lookup for a 6-max 50 BB UTG open, and that a player's own chart at a copied spot survives the migration. In the in-app browser, on a copy of the working data file migrated to schema 27, a 6-max 50 BB BB vs UTG open lookup was an exact match, and the chart opened read-only with its copy note.
+
+**Known limits.** The copies are an approximation: the extra folded seat's card removal is ignored, and no six-handed source was used to check them.
+
 ## Interface and release checks
 
 Use a dark felt table for play, a high-contrast chart grid with a persistent action legend, and plain-language review text beside the replay. Pair colors with labels or patterns. Keep facing action, position, effective depth, pot, and amount to call visible while deciding. Support keyboard actions and deliberate confirmation of entered bet sizes.

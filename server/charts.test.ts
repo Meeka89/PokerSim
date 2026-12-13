@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BUILT_IN_PRESETS, newHand } from '../src/engine/hand.ts';
 import type { DrillResultInput } from '../src/engine/attempts.ts';
-import { makeOption, validateChart } from '../src/engine/charts.ts';
+import { makeOption, matchChart, validateChart } from '../src/engine/charts.ts';
 import { ConflictError, Store } from './db.ts';
 import { createApp } from './main.ts';
 
@@ -196,11 +196,13 @@ describe('charts and drills in the store', () => {
     old.close();
 
     let store = new Store(file);
-    expect(store.schemaVersion()).toBe(26);
+    expect(store.schemaVersion()).toBe(27);
     expect(store.getHand('old-hand')?.hand.actions).toHaveLength(4);
     const charts = store.listCharts();
-    // 879 single-raiser and blind charts, 813 multiway lines at every depth and 18 six-handed copies of the blind limp lines.
-    expect(charts).toHaveLength(1710);
+    // 879 single-raiser and blind charts, 813 multiway lines at every depth, 18 six-handed copies of the blind limp lines
+    // and 111 six-handed copies of the deep opens, defenses and 3-bet replies.
+    expect(charts).toHaveLength(1821);
+    expect(charts.filter((c) => c.note === '6-max deep tournament study starter')).toHaveLength(111);
     expect(charts.every((c) => c.chart.provenance.kind === 'starter')).toBe(true);
     const multiway = charts.filter((c) => c.note === 'Multiway study starter');
     expect(multiway).toHaveLength(831);
@@ -234,7 +236,7 @@ describe('charts and drills in the store', () => {
 
     const upgraded = new Store(file);
     try {
-      expect(upgraded.schemaVersion()).toBe(26);
+      expect(upgraded.schemaVersion()).toBe(27);
       expect(upgraded.getChart(btn.chart.id)?.chart.frequencies.AA).toEqual({ 'raise:200': 50, 'raise:1000': 50 });
       expect(upgraded.getChart(btn.chart.id, btn.revision)).toEqual(btn);
       expect(upgraded.getAttempt('historical-fold')).toMatchObject({ chartRevision: 1,
@@ -255,6 +257,43 @@ describe('charts and drills in the store', () => {
     } finally {
       reopened.close();
     }
+  });
+
+  it('copies the deep seven-handed lines to six-handed seats with the same players behind, keeping existing charts', () => {
+    const file = tempFile();
+    let store = new Store(file);
+    const lj = store.getChart('starter-mtt-7max-50-lj-open')!.chart;
+    const utg = store.getChart('starter-mtt-6max-50-utg-open')!.chart;
+    expect(utg.spot).toMatchObject({ gameType: 'tournament', tableSize: 6, depth: 5000, heroPosition: 'UTG', scenario: 'open' });
+    expect(utg.name).toBe('6-max 50 BB · UTG first in');
+    expect(utg.frequencies).toEqual(lj.frequencies);
+    expect(utg.provenance.note).toContain('6-max UTG plays the 7-max LJ ranges');
+    const defense = store.getChart('starter-mtt-6max-100-bb-vs-utg')!.chart;
+    expect(defense.spot).toMatchObject({ tableSize: 6, heroPosition: 'BB', villainPosition: 'UTG', scenario: 'vs-open' });
+    expect(defense.frequencies).toEqual(store.getChart('starter-mtt-7max-100-bb-vs-lj')!.chart.frequencies);
+    expect(store.getChart('starter-mtt-6max-35-btn-vs-bb-3bet-jam')!.chart.frequencies)
+      .toEqual(store.getChart('starter-mtt-7max-35-btn-vs-bb-3bet-jam')!.chart.frequencies);
+    // 7-max UTG has no six-handed seat.
+    expect(store.listCharts().filter(({ chart: { spot } }) => spot.gameType === 'tournament' && spot.tableSize === 6 && spot.depth >= 3500 &&
+      ['open', 'vs-open', 'vs-3bet'].includes(spot.scenario))).toHaveLength(111);
+    const match = matchChart(store.listCharts().map(({ chart }) => chart), { gameType: 'tournament', tableSize: 6, heroPosition: 'UTG',
+      scenario: 'open', villainPosition: null, depth: 5000, openTo: null, threeBetTo: null });
+    expect(match).toMatchObject({ chart: { id: 'starter-mtt-6max-50-utg-open' }, depthDifference: 0 });
+
+    // Before the migration, a player's own chart at a copied spot stays and the copy is not added.
+    store.db.exec(`DELETE FROM chart_revisions WHERE note = '6-max deep tournament study starter';
+      DELETE FROM charts WHERE id NOT IN (SELECT chart_id FROM chart_revisions);
+      DELETE FROM schema_migrations WHERE version >= 27;`);
+    const mine = store.saveChart({ ...utg, id: 'my-6max-50-utg', name: 'My 50 BB UTG open', provenance: { kind: 'custom', note: 'My chart' } },
+      'Existing chart', null);
+    store.close();
+    store = new Store(file);
+    try {
+      expect(store.schemaVersion()).toBe(27);
+      expect(store.getChart(mine.chart.id)).toEqual(mine);
+      expect(store.getChart('starter-mtt-6max-50-utg-open')).toBeNull();
+      expect(store.getChart('starter-mtt-6max-50-hj-open')?.revision).toBe(1);
+    } finally { store.close(); }
   });
 
   it('seeds heads-up charts once and preserves an existing chart and previous drill', () => {
@@ -281,7 +320,7 @@ describe('charts and drills in the store', () => {
     store.close();
 
     store = new Store(file);
-    expect(store.schemaVersion()).toBe(26);
+    expect(store.schemaVersion()).toBe(27);
     expect(store.getChart('starter-hu-tournament-20-vs-limp')).toBeNull();
     expect(store.getChart(custom.chart.id)).toEqual(custom);
     expect(store.getChart(seven.chart.id)).toBeNull();

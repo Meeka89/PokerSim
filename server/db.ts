@@ -26,7 +26,7 @@ import { headsUpCharts } from '../src/engine/headsUpCharts.ts';
 import { headsUpTournamentCharts } from '../src/engine/headsUpTournamentCharts.ts';
 import { sevenMaxTournamentCharts, withSevenMaxCallRanges } from '../src/engine/sevenMaxTournamentCharts.ts';
 import { SEVEN_MAX_CALL_RANGES } from '../src/engine/sevenMaxTournamentCalls.ts';
-import { sevenMaxDeepTournamentCharts } from '../src/engine/sevenMaxDeepTournamentCharts.ts';
+import { sevenMaxDeepTournamentCharts, sixMaxDeepTournamentCharts } from '../src/engine/sevenMaxDeepTournamentCharts.ts';
 import { multiwayCharts, sixMaxBlindLimpCharts } from '../src/engine/multiwayCharts.ts';
 import { SEVEN_MAX_35_CALL_RANGES } from '../src/engine/sevenMax35TournamentCalls.ts';
 import { reviewIcmSpot, type IcmAttempt, type IcmChoice, type IcmPracticeInput } from '../src/engine/icmPractice.ts';
@@ -379,6 +379,14 @@ const MIGRATIONS: Migration[] = [
     chart_id TEXT PRIMARY KEY,
     pinned_at TEXT NOT NULL
   );`,
+  // 27: six-handed tournament opens, defenses and 3-bet replies at 35, 50 and 100 BB, copied from the seven-handed seat
+  // with the same players behind. Spots that already hold one of the player's charts are left alone.
+  (db) => {
+    const now = new Date().toISOString();
+    const sevenMax = [...sevenMaxDeepTournamentCharts(now, [50, 100]),
+      ...withSevenMaxCallRanges(sevenMaxDeepTournamentCharts(now, [35]), SEVEN_MAX_35_CALL_RANGES)];
+    installStudyCharts(db, sixMaxDeepTournamentCharts(sevenMax), [], { insert: '6-max deep tournament study starter', update: '' }, () => false);
+  },
 ];
 
 interface StoredAttempt {

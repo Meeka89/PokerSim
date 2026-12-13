@@ -132,3 +132,24 @@ export function sevenMaxDeepTournamentCharts(now: string, depths: readonly Seven
     ];
   });
 }
+
+const SIX_MAX_NOTE = 'Six-handed copy of the seven-handed line. Each seat uses the 7-max chart for the seat with the same players still to act, so 6-max UTG plays the 7-max LJ ranges and nothing here copies 7-max UTG. The extra folded seat’s card removal is ignored.';
+const CORE_LINES = new Set<ChartSpot['scenario']>(['open', 'vs-open', 'vs-3bet']);
+const toSixMax = (position: string | null) => position === 'LJ' ? 'UTG' : position;
+
+/**
+ * Six-handed tournament opens, defenses and 3-bet replies at the deep 7-max depths. A six-handed table is the
+ * seven-handed table without its first seat, so every chart is the seven-handed one for the seat with the same players
+ * behind. The blind-versus-blind limp lines come from sixMaxBlindLimpCharts.
+ */
+export function sixMaxDeepTournamentCharts(sevenMax: Chart[]): Chart[] {
+  return sevenMax.filter(({ spot }) => spot.gameType === 'tournament' && spot.tableSize === 7 && CORE_LINES.has(spot.scenario) &&
+    spot.heroPosition !== 'UTG' && spot.villainPosition !== 'UTG')
+    .map((chart) => ({
+      ...chart,
+      id: chart.id.replace('7max', '6max').replace(/\blj\b/g, 'utg'),
+      name: chart.name.replace('7-max', '6-max').replace(/\bLJ\b/g, 'UTG'),
+      spot: { ...chart.spot, tableSize: 6, heroPosition: toSixMax(chart.spot.heroPosition)!, villainPosition: toSixMax(chart.spot.villainPosition) },
+      provenance: { ...chart.provenance, note: `${chart.provenance.note.replace(' LJ acts second.', '')} ${SIX_MAX_NOTE}` },
+    }));
+}
