@@ -72,3 +72,10 @@ it('pays 15% of the field, rounded up, on a curve that is steep at the top and f
   // Larger fields flatten the top prize.
   expect(standardPayouts(70, 12600)[0] / 12600).toBeLessThan(standardPayouts(21, 3780)[0] / 3780);
 });
+
+it('never lets a paid pool fall below its guarantee', () => {
+  let state = newTournamentRegistration({ ...config, guarantee: 10000 }, 123);
+  for (let i = 0; i < state.openingArrivals.length; i++) state = advanceRegistration(state);
+  // 21 entries contribute $37.80, so the $100 guarantee pays.
+  expect(registrationSnapshot(state).prizePool).toBe(10000);
+});

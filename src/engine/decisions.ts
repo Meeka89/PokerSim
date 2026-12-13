@@ -3,7 +3,7 @@
  * evidence. Each decision is classified into a chart spot or marked
  * uncovered with the reason.
  */
-import { namedTableSize, type ChosenAction, type Scenario, type SpotQuery } from './charts.ts';
+import { coveringRaise, isMultiwayLine, namedTableSize, type ChosenAction, type Scenario, type SpotQuery } from './charts.ts';
 import { isCard } from './cards.ts';
 import { cardsToClass, type HandClass } from './range.ts';
 import { replayHand, type Replay, type TableState } from './replay.ts';
@@ -101,8 +101,18 @@ export function preflopContext(hand: HandRecord, positions: Replay['positions'],
   const villainPosition = c.villainSeat === null ? null : positions[c.villainSeat];
   const blinds = hand.settings.blinds;
   const normalized = (amount: Units) => amount * UNITS_PER_BB / blinds.bb;
-  const chartOpen = c.openTo === null ? null : normalized(c.openTo);
-  const chartThreeBet = c.threeBetTo === null ? null : normalized(c.threeBetTo);
+  // A raise the hero cannot fully match is the chart's effective-stack shove; the excess goes back to the raiser.
+  const faced = c.threeBetTo ?? c.openTo;
+  const heroState = state.seats.find((s) => s.seat === seat);
+  const villainState = c.villainSeat === null ? undefined : state.seats.find((s) => s.seat === c.villainSeat);
+  const covering = faced !== null && depth !== null && heroState?.stack != null && hand.settings.tableSize !== 2
+    // Multiway charts define their shove as a raise of the whole effective depth, so they keep that threshold.
+    ? coveringRaise(faced, depth, isMultiwayLine(c.scenario!) ? depth : heroState.stack + heroState.street, villainState?.ante ?? 0) : null;
+  const chartFaced = covering?.faced ?? faced;
+  const chartOpen = c.openTo === null ? null : normalized(c.threeBetTo === null ? chartFaced! : c.openTo);
+  const chartThreeBet = c.threeBetTo === null ? null : normalized(chartFaced!);
+  const covered = covering && faced !== null && covering.faced !== faced
+    ? { faced: normalized(faced), chart: normalized(covering.faced), contested: normalized(heroState!.stack! + heroState!.street) } : null;
   const chartDepth = depth === null ? null : normalized(depth);
   const chartBlinds = { ...blinds, bb: UNITS_PER_BB, sb: normalized(blinds.sb), ante: normalized(blinds.ante) };
   const forcedAllIn = live.some((player) => player.allIn && !prior.some((action) => action.seat === player.seat));
@@ -123,11 +133,11 @@ export function preflopContext(hand: HandRecord, positions: Replay['positions'],
     }
   }
   if (spot && c.villainSeat !== null && (chartOpen !== null || chartThreeBet !== null)) {
-    spot.allInFaced = live.find((player) => player.seat === c.villainSeat)?.allIn;
+    spot.allInFaced = live.find((player) => player.seat === c.villainSeat)?.allIn || covering?.allIn;
   }
   const situation = forcedAllIn ? 'A player is already all-in from forced posts'
-    : describe({ ...c, openTo: chartOpen, threeBetTo: chartThreeBet }, heroPosition, villainPosition);
-  return { spot, heroPosition, depth: chartDepth, situation };
+    : describe({ ...c, openTo: c.openTo === null ? null : normalized(c.openTo), threeBetTo: c.threeBetTo === null ? null : normalized(c.threeBetTo) }, heroPosition, villainPosition);
+  return { spot, heroPosition, depth: chartDepth, situation, covered };
 }
 
 /** Every valid preflop action taken by the hero in a hand. */

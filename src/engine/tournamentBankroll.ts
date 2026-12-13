@@ -1,4 +1,4 @@
-import type { TournamentSummary } from './tournament.ts';
+import { heroEntered, type TournamentSummary } from './tournament.ts';
 
 export interface TournamentBankrollSettings {
   opening: number | null;
@@ -20,7 +20,7 @@ export function tournamentBankroll(entries: Pick<TournamentSummary, 'buyIn' | 'f
   let cashed = 0;
   let entered = 0;
   for (const entry of entries) {
-    if (entry.entryStatus === 'waiting' || entry.entryStatus === 'missed') continue;
+    if (!heroEntered(entry)) continue;
     entered++;
     const buyIn = BigInt(entry.buyIn);
     spent += buyIn;

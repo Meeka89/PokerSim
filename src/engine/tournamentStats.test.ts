@@ -66,4 +66,22 @@ describe('tournament stats', () => {
     expect(groupStats(rows, 'month')[0]).toMatchObject({ events: 4, buyIns: 1200, finished: 3 });
     expect(overallStats(rows)).toMatchObject({ events: 4, finished: 3, buyIns: 1200, profit: 200, roi: 25 });
   });
+
+  it('leaves out events watched without entering and books prizes in the period the hero finished', () => {
+    const watched = { ...summary('w', new Date(2026, 11, 2, 12).toISOString(), 200, 21, null), entryStatus: 'waiting' as const };
+    const missed = { ...summary('m', new Date(2026, 11, 2, 13).toISOString(), 200, 21, null), entryStatus: 'missed' as const };
+    const late = { ...summary('l', new Date(2026, 11, 2, 14).toISOString(), 200, 21, { place: 3, tied: 1, prize: 900 }),
+      finishedAt: new Date(2026, 11, 3, 1).toISOString() };
+    // An event saved without a finish time uses the hero's last hand in it.
+    const old = summary('o', new Date(2026, 11, 2, 20).toISOString(), 200, 21, { place: 9, tied: 1, prize: 0 });
+    const rows = eventStats([watched, missed, late, old],
+      [{ tournamentId: 'o', heroSeat: 1, actions: [], createdAt: new Date(2026, 11, 3, 2).toISOString() }]);
+    expect(rows.map((row) => row.id)).toEqual(['l', 'o']);
+    expect(overallStats(rows)).toMatchObject({ events: 2, buyIns: 400 });
+    const days = groupStats(rows, 'day');
+    expect(days.map((d) => [d.key, d.events, d.buyIns, d.finished, d.prizes])).toEqual([
+      ['2026-12-02', 2, 400, 0, 0], ['2026-12-03', 0, 0, 2, 900],
+    ]);
+    expect(days[1]).toMatchObject({ profit: 500, cumulativeProfit: 500 });
+  });
 });

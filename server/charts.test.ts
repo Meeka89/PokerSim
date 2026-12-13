@@ -168,7 +168,7 @@ describe('charts and drills in the store', () => {
     // A chart the player already made for one of the new spots stays theirs.
     const mine = store.getChart(kept)!;
     store.saveChart({ ...mine.chart, name: 'My 25 BB limp chart' }, 'my edit', 1);
-    store.db.exec('DELETE FROM schema_migrations WHERE version = 23');
+    store.db.exec('DELETE FROM schema_migrations WHERE version >= 23');
     store.close();
 
     store = new Store(file);
@@ -196,7 +196,7 @@ describe('charts and drills in the store', () => {
     old.close();
 
     let store = new Store(file);
-    expect(store.schemaVersion()).toBe(23);
+    expect(store.schemaVersion()).toBe(25);
     expect(store.getHand('old-hand')?.hand.actions).toHaveLength(4);
     const charts = store.listCharts();
     // 879 single-raiser and blind charts, 813 multiway lines at every depth and 18 six-handed copies of the blind limp lines.
@@ -234,7 +234,7 @@ describe('charts and drills in the store', () => {
 
     const upgraded = new Store(file);
     try {
-      expect(upgraded.schemaVersion()).toBe(23);
+      expect(upgraded.schemaVersion()).toBe(25);
       expect(upgraded.getChart(btn.chart.id)?.chart.frequencies.AA).toEqual({ 'raise:200': 50, 'raise:1000': 50 });
       expect(upgraded.getChart(btn.chart.id, btn.revision)).toEqual(btn);
       expect(upgraded.getAttempt('historical-fold')).toMatchObject({ chartRevision: 1,
@@ -281,7 +281,7 @@ describe('charts and drills in the store', () => {
     store.close();
 
     store = new Store(file);
-    expect(store.schemaVersion()).toBe(23);
+    expect(store.schemaVersion()).toBe(25);
     expect(store.getChart('starter-hu-tournament-20-vs-limp')).toBeNull();
     expect(store.getChart(custom.chart.id)).toEqual(custom);
     expect(store.getChart(seven.chart.id)).toBeNull();

@@ -41,6 +41,12 @@ export const BUILT_IN_PRESETS: Preset[] = [
   },
 ];
 
+/** The calendar date on this computer's clock (YYYY-MM-DD). A UTC date runs a day ahead in the evening west of UTC. */
+export function localDate(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 export function newHand(settings: GameSettings, id: string, now = new Date().toISOString()): HandRecord {
   const size = settings.tableSize;
   return {
@@ -49,7 +55,8 @@ export function newHand(settings: GameSettings, id: string, now = new Date().toI
     origin: { kind: 'real' },
     createdAt: now,
     updatedAt: now,
-    playedAt: now.slice(0, 10),
+    // The played date is the player's local day; creation times stay in UTC.
+    playedAt: localDate(new Date(now)),
     label: '',
     notes: '',
     settings: structuredClone(settings),

@@ -343,6 +343,16 @@ export function effectiveStack(state: TableState, seat: number): Units | null {
   return Math.min(mine, theirs);
 }
 
+/**
+ * The most any other live player could have committed on this street once they call or shove: their chips behind
+ * plus what they already put in. Null when a stack is unknown.
+ */
+export function largestOtherCommitment(state: TableState, seat: number): Units | null {
+  const others = state.seats.filter((s) => s.seat !== seat && !s.folded);
+  if (others.some((s) => s.stack === null)) return null;
+  return Math.max(0, ...others.map((s) => (s.stack as number) + s.street));
+}
+
 export function startingEffectiveStack(hand: HandRecord, seat: number): Units | null {
   const me = hand.seats.find((s) => s.seat === seat);
   if (!me || me.stack === null) return null;

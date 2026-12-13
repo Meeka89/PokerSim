@@ -1,13 +1,14 @@
 import { expect, it } from 'vitest';
 import { BUILT_IN_PRESETS, newHand } from './hand.ts';
-import { defaultProfiles, profileActionFrequencies, profileDecider, type OpponentView } from './opponents.ts';
+import { defaultProfiles, profileActionFrequencies, profileDecider, type OpponentProfile, type OpponentView } from './opponents.ts';
 import { ALL_CLASSES, classCombos, comboCount } from './range.ts';
 import { checkAction, replayHand } from './replay.ts';
 import { opponentView } from './sim.ts';
 import type { Card, HandAction } from './types.ts';
 
-const [regular, , rookie] = defaultProfiles('2026-12-01T00:00:00Z');
-const legacy = { ...regular, policyVersion: undefined };
+// These cases describe the contextual policy 2; policy 3 has its own tests in opponentPolicy3.test.ts.
+const [regular, , rookie] = defaultProfiles('2026-12-01T00:00:00Z').map((profile): OpponentProfile => ({ ...profile, policyVersion: 2 }));
+const legacy: OpponentProfile = { ...regular, policyVersion: undefined };
 const open = (seat: number, to: number): HandAction => ({ seat, type: 'raise', to });
 const call = (seat: number): HandAction => ({ seat, type: 'call' });
 const check = (seat: number): HandAction => ({ seat, type: 'check' });

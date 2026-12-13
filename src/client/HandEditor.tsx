@@ -3,13 +3,14 @@ import { boardCardsForStreet } from '../engine/cards.ts';
 import { BUILT_IN_PRESETS, CASH_STAKES, TOURNAMENT_BUY_INS, newHand, resizeTable } from '../engine/hand.ts';
 import { bbNumber, cashSmallBlindUnits, formatBB, formatDollars, parseBigBlinds, parseDollars, stakesLabel, stakesText } from '../engine/money.ts';
 import { checkAction, describeAction, replayHand, type ActionResult, type LegalOptions, type Replay } from '../engine/replay.ts';
-import { OPPONENT_TYPES, type ActionType, type AnteType, type CashStakes, type GameSettings, type HandAction, type HandRecord, type MaybeCard, type OpponentType, type Preset, type Units } from '../engine/types.ts';
+import { OPPONENT_TYPES, TOURNAMENT_FORMAT_LABELS, type ActionType, type AnteType, type CashStakes, type GameSettings, type HandAction, type HandRecord, type MaybeCard, type OpponentType, type Preset, type TournamentFormat, type Units } from '../engine/types.ts';
 import { OPPONENT_LABEL } from '../engine/sim.ts';
 import { api } from './api.ts';
 import { CardSlot } from './components/CardPicker.tsx';
 import { Table } from './components/Table.tsx';
 import { decisionFacts, fmtFor, rawActionText } from './format.ts';
 import { navigate } from './App.tsx';
+import { blockingDrafts, DraftScope, useDraftReport, useFieldDrafts } from './fieldDrafts.tsx';
 
 function usedCards(hand: HandRecord): Set<string> {
   const used = new Set<string>();
@@ -30,7 +31,14 @@ function AmountInput({ value, settings, onCommit, allowEmpty = false, ariaLabel,
   const shown = value === null ? '' : bbNumber(value, settings.blinds.bb);
   const [text, setText] = useState(shown);
   const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
   useEffect(() => setText(shown), [shown]);
+  // A rejected or unapplied amount blocks saving, so the record never keeps the old value while the field shows another.
+  useDraftReport(ariaLabel, text, shown, error, input);
+  const revert = () => {
+    setText(shown);
+    setError(null);
+  };
   const commit = () => {
     if (text.trim() === '') {
       if (allowEmpty) {
@@ -46,14 +54,19 @@ function AmountInput({ value, settings, onCommit, allowEmpty = false, ariaLabel,
   };
   return (
     <span className="amount-input">
-      <input aria-label={ariaLabel} style={{ width }} value={text} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && commit()} aria-invalid={!!error} />
+      <input ref={input} aria-label={ariaLabel} style={{ width }} value={text} onChange={(e) => setText(e.target.value)} onBlur={commit}
+        onKeyDown={(e) => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') revert(); }} aria-invalid={!!error} />
       <span className="unit">BB</span>
       {error && <span className="field-error">{error}</span>}
     </span>
   );
 }
 
-function SetupPanel({ hand, update, rep, presets }: { hand: HandRecord; update: (fn: (h: HandRecord) => void) => void; rep: Replay; presets: Preset[] }) {
+function SetupPanel({ hand, update, rep, presets, blocked }: {
+  hand: HandRecord; update: (fn: (h: HandRecord) => void) => void; rep: Replay; presets: Preset[];
+  /** Explains a pending or rejected field that must be fixed first, or null. */
+  blocked: () => string | null;
+}) {
   const { settings } = hand;
   const game = settings.game;
   const used = usedCards(hand);
@@ -69,6 +82,8 @@ function SetupPanel({ hand, update, rep, presets }: { hand: HandRecord; update: 
     });
   };
   const savePreset = async () => {
+    const problem = blocked();
+    if (problem) return alert(problem.replace('Not saved.', 'Preset not saved.'));
     const name = prompt('Name for this preset', stakesLabel(settings));
     if (!name) return;
     await api.savePreset({ id: crypto.randomUUID(), name, builtIn: false, settings: { ...settings, defaultStack: hand.seats.find((s) => s.seat === hand.heroSeat)?.stack ?? settings.defaultStack } });
@@ -114,9 +129,12 @@ function SetupPanel({ hand, update, rep, presets }: { hand: HandRecord; update: 
             </label>
             <label>
               Format
-              <select value={game.format} onChange={(e) => update((h) => void ((h.settings.game as typeof game).format = e.target.value as 'hyper' | 'other'))}>
-                <option value="hyper">Hyper</option>
-                <option value="other">Other</option>
+              <select value={game.format ?? 'unknown'} onChange={(e) => update((h) => {
+                const value = e.target.value;
+                (h.settings.game as typeof game).format = value === 'unknown' ? null : value as TournamentFormat;
+              })}>
+                <option value="unknown">Unknown</option>
+                {Object.entries(TOURNAMENT_FORMAT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>
             <label>
@@ -240,10 +258,13 @@ function SetupPanel({ hand, update, rep, presets }: { hand: HandRecord; update: 
 }
 
 /** Dollar text input committed on blur/Enter. */
-function DollarInput({ cents, onCommit, ariaLabel }: { cents: number; onCommit: (c: number) => void; ariaLabel: string }) {
-  const [text, setText] = useState((cents / 100).toFixed(2));
+function DollarInput({ cents, onCommit, ariaLabel }: { cents: number | null; onCommit: (c: number) => void; ariaLabel: string }) {
+  const display = cents === null ? '' : (cents / 100).toFixed(2);
+  const [text, setText] = useState(display);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => setText((cents / 100).toFixed(2)), [cents]);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => setText(display), [display]);
+  useDraftReport(ariaLabel, text, display, err, input);
   const commit = () => {
     const r = parseDollars(text);
     if (!r.ok || r.units <= 0) return setErr(r.ok ? 'Must be more than $0' : r.error);
@@ -253,21 +274,24 @@ function DollarInput({ cents, onCommit, ariaLabel }: { cents: number; onCommit: 
   return (
     <span className="amount-input">
       <span className="unit">$</span>
-      <input aria-label={ariaLabel} style={{ width: 60 }} value={text} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && commit()} />
+      <input ref={input} aria-label={ariaLabel} style={{ width: 60 }} value={text} onChange={(e) => setText(e.target.value)} onBlur={commit} aria-invalid={!!err}
+        onKeyDown={(e) => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') { setText(display); setErr(null); } }} />
       {err && <span className="field-error">{err}</span>}
     </span>
   );
 }
 
-function BuyInInput({ cents, onCommit }: { cents: number; onCommit: (c: number) => void }) {
-  const [custom, setCustom] = useState(!TOURNAMENT_BUY_INS.includes(cents));
+function BuyInInput({ cents, onCommit }: { cents: number | null; onCommit: (c: number | null) => void }) {
+  const [editingCustom, setEditingCustom] = useState(false);
+  const custom = editingCustom || (cents !== null && !TOURNAMENT_BUY_INS.includes(cents));
   return (
     <span className="stack-fields">
-      <select aria-label="Buy-in" value={custom ? 'other' : String(cents)} onChange={(e) => {
-        if (e.target.value === 'other') return setCustom(true);
-        setCustom(false);
-        onCommit(Number(e.target.value));
+      <select aria-label="Buy-in" value={custom ? 'other' : cents ?? 'unknown'} onChange={(e) => {
+        const value = e.target.value;
+        setEditingCustom(value === 'other');
+        if (value !== 'other') onCommit(value === 'unknown' ? null : Number(value));
       }}>
+        <option value="unknown">Unknown</option>
         {TOURNAMENT_BUY_INS.map((c) => <option key={c} value={c}>{formatDollars(c)}</option>)}
         <option value="other">Other…</option>
       </select>
@@ -574,6 +598,8 @@ export function HandEditor({ handId, presetId }: { handId?: string; presetId?: s
   const [status, setStatus] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isNew, setIsNew] = useState(!handId);
+  const drafts = useFieldDrafts();
+  const unsaved = dirty || drafts.count > 0;
 
   useEffect(() => {
     let cancelled = false;
@@ -603,7 +629,7 @@ export function HandEditor({ handId, presetId }: { handId?: string; presetId?: s
   }, [handId, presetId]);
 
   useEffect(() => {
-    if (!dirty) return;
+    if (!unsaved) return;
     const editorUrl = location.href;
     const leave = (event: Event) => {
       if (savedRoute.current || location.href === editorUrl) return;
@@ -621,7 +647,7 @@ export function HandEditor({ handId, presetId }: { handId?: string; presetId?: s
       window.removeEventListener('beforeunload', warn);
       window.removeEventListener('poker-route-change', leave);
     };
-  }, [dirty, saving]);
+  }, [unsaved, saving]);
 
   const fmt = useMemo(() => (hand ? fmtFor(hand.settings) : String), [hand]);
   const rep = useMemo(() => (hand ? replayHand(hand, fmt) : null), [hand, fmt]);
@@ -650,6 +676,8 @@ export function HandEditor({ handId, presetId }: { handId?: string; presetId?: s
 
   const save = async () => {
     if (saving) return;
+    const problem = blockingDrafts(drafts.list());
+    if (problem) return setStatus(problem);
     setSaving(true);
     try {
       const { hand: saved, revision } = await api.saveHand(hand);
@@ -678,14 +706,15 @@ export function HandEditor({ handId, presetId }: { handId?: string; presetId?: s
         <h1>{isNew ? 'Log a hand' : 'Edit hand'} <span className="muted">· {cashOrTourney}</span></h1>
         <span className="spacer" />
         {status && <span className="status-msg" role="status">{status}</span>}
-        {dirty && <span className="unsaved">Unsaved changes</span>}
+        {unsaved && <span className="unsaved">Unsaved changes</span>}
         {!isNew && <button type="button" onClick={() => navigate(`/hand/${hand.id}`)}>Replay</button>}
-        <button type="button" className="primary" onClick={save} disabled={!dirty && !isNew}>Save hand</button>
+        <button type="button" className="primary" onClick={save} disabled={!unsaved && !isNew}>Save hand</button>
       </div>
+      <DraftScope report={drafts.report}>
 
       <div className="editor-grid">
         <div>
-          <SetupPanel hand={hand} update={update} rep={rep} presets={presets} />
+          <SetupPanel hand={hand} update={update} rep={rep} presets={presets} blocked={() => blockingDrafts(drafts.list())} />
           <section className="panel">
             <h2>Notes</h2>
             <textarea rows={3} value={hand.notes} placeholder="What made this spot hard?" onChange={(e) => update((h) => void (h.notes = e.target.value))} />
@@ -723,6 +752,7 @@ export function HandEditor({ handId, presetId }: { handId?: string; presetId?: s
           <ActionList hand={hand} rep={rep} update={update} />
         </div>
       </div>
+      </DraftScope>
     </div>
   );
 }

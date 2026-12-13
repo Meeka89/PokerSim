@@ -10,7 +10,8 @@ import { tournamentStackCharts } from './tournamentStackCharts.ts';
 import type { HandRecord } from './types.ts';
 
 const now = '2026-11-28T00:00:00Z';
-const benchmark = { profile: defaultProfiles(now)[0], revision: 3, savedAt: now, note: '' };
+// Saved hands keep the policy they were played with; these cases were recorded against policy 2.
+const benchmark = { profile: { ...defaultProfiles(now)[0], policyVersion: 2 as const }, revision: 3, savedAt: now, note: '' };
 const chart = starterCharts(now).find((entry) => entry.id === 'starter-cash-btn-vs-co')!;
 const reference = { chart, revision: 2, savedAt: now, note: '' };
 const references = { charts: [reference], profiles: { regular: benchmark } };
@@ -64,9 +65,10 @@ describe('practice decision feedback', () => {
 
   it('uses exact capped pot odds and action-weighted showdown EV for a closing call', () => {
     const hand = buttonAgainstCutoff();
-    hand.seats[5].stack = 550;
+    hand.seats[5].stack = 400;
+    // 2.3 BB is the Regular's dry-board c-bet; the 1.5 BB left behind caps the call.
     hand.actions.push(
-      { seat: 6, type: 'call' }, { seat: 1, type: 'fold' }, { seat: 2, type: 'fold' }, { seat: 5, type: 'bet', to: 1000 },
+      { seat: 6, type: 'call' }, { seat: 1, type: 'fold' }, { seat: 2, type: 'fold' }, { seat: 5, type: 'bet', to: 230 },
     );
     hand.board = ['As', '7c', '2d'];
     hand.origin = { kind: 'simulated', start: { kind: 'fresh' }, seed: 6, firstHeroAction: 3,
@@ -74,8 +76,8 @@ describe('practice decision feedback', () => {
     const action = { seat: 6, type: 'call' as const };
     const review = reviewPracticeDecision(hand, replayHand(hand), action, references);
     expect(review?.facts).toEqual(expect.arrayContaining([
-      { label: 'Call cost', value: '3 BB' },
-      { label: 'Break-even pot share before rake', value: '24.2%' },
+      { label: 'Call cost', value: '1.5 BB' },
+      { label: 'Break-even pot share before rake', value: '16.0%' },
       { label: 'Modeled showdown equity', value: expect.stringMatching(/%$/) },
       { label: 'Modeled call EV vs fold', value: expect.stringMatching(/BB before rake$/) },
     ]));
@@ -84,6 +86,10 @@ describe('practice decision feedback', () => {
     expect(reviewPracticeDecision(losingRunout, replayHand(losingRunout), action, references)).toEqual(review);
     const unavailable = reviewPracticeDecision(hand, replayHand(hand), action, { charts: [] });
     expect(unavailable?.facts?.some((fact) => fact.label === 'Modeled showdown equity')).toBe(false);
+    // A 10 BB bet is a size the Regular never chooses here, so its range cannot be inferred.
+    const oversized = { ...hand, actions: [...hand.actions.slice(0, -1), { seat: 5, type: 'bet' as const, to: 1000 }] };
+    expect(reviewPracticeDecision(oversized, replayHand(oversized), action, references)?.facts)
+      .toContainEqual({ label: 'Modeled showdown equity', value: 'Unavailable' });
   });
 
   it('counts a board-only royal flush as a split when evaluating a river call', () => {
@@ -94,7 +100,8 @@ describe('practice decision feedback', () => {
       { seat: 6, type: 'call' }, { seat: 1, type: 'fold' }, { seat: 2, type: 'fold' },
       { seat: 5, type: 'check' }, { seat: 6, type: 'check' },
       { seat: 5, type: 'check' }, { seat: 6, type: 'check' },
-      { seat: 5, type: 'bet', to: 1000 },
+      // This saved (v2) Regular rates broadway cards on a royal board as monsters and bets 5.2 BB with them.
+      { seat: 5, type: 'bet', to: 520 },
     );
     hand.board = ['Th', 'Jh', 'Qh', 'Kh', 'Ah'];
     hand.origin = { kind: 'simulated', start: { kind: 'fresh' }, seed: 6, firstHeroAction: 3,
@@ -174,5 +181,37 @@ describe('short-handed and vacant-seat preflop references', () => {
     expect(review).toMatchObject({ kind: 'chart', reference: expect.stringContaining('7-max 20 BB · CO') });
     expect(review.explanation).toContain('button seat is empty this hand');
     expect(review.explanation).not.toContain('uses the 7-max reference');
+  });
+});
+
+describe('shoves past the effective stack', () => {
+  const at = '2026-12-07T00:00:00.000Z';
+  const library = tournamentStackCharts(at).map((entry) => ({ chart: entry, revision: 1, savedAt: at, note: '' }));
+  const settings = BUILT_IN_PRESETS.find((p) => p.settings.game.type === 'tournament')!.settings;
+
+  /** Six-handed, hero on the CO with 15 BB and 22; everyone else has 10 BB, so the effective stack is 10 BB. */
+  function coShove() {
+    const hand: HandRecord = newHand({ ...settings, tableSize: 6 }, 'shove', at);
+    const positions = replayHand(hand).positions;
+    const seatOf = (name: string) => Number(Object.entries(positions).find(([, n]) => n === name)![0]);
+    const hero = seatOf('CO');
+    hand.seats.forEach((seat) => { seat.stack = seat.seat === hero ? 1500 : 1000; });
+    Object.assign(hand, { heroSeat: hero, holeCards: { [hero]: ['2s', '2d'] },
+      actions: ['UTG', 'HJ'].map((name) => ({ seat: seatOf(name), type: 'fold' as const })) });
+    return { hand, hero };
+  }
+
+  it('grades a 15 BB shove into 10 BB stacks as the chart’s 10 BB all-in, with a note', () => {
+    const { hand, hero } = coShove();
+    const review = reviewPracticeDecision(hand, replayHand(hand), { seat: hero, type: 'raise', to: 1500 }, { charts: library })!;
+    expect(review).toMatchObject({ kind: 'chart', frequency: 100, chosen: 'All-in (15 BB)' });
+    expect(review.departure).toBeUndefined();
+    expect(review.explanation).toContain('Your 15 BB raise covers the 10 BB effective stack');
+  });
+
+  it('still calls a raise smaller than the effective stack a sizing departure', () => {
+    const { hand, hero } = coShove();
+    const review = reviewPracticeDecision(hand, replayHand(hand), { seat: hero, type: 'raise', to: 600 }, { charts: library })!;
+    expect(review).toMatchObject({ kind: 'chart', frequency: 0, departure: 'sizing' });
   });
 });

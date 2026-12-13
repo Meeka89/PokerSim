@@ -2,7 +2,7 @@
  * Tournament results and decision quality over time: buy-ins, prizes and ROI, where the player finished in the field,
  * and how often their preflop and postflop decisions agreed with the app's references.
  */
-import type { TournamentSummary } from './tournament.ts';
+import { heroEntered, type TournamentSummary } from './tournament.ts';
 import type { HandAction, PracticeDecisionReview } from './types.ts';
 
 /** The parts of a saved tournament hand the stats read. */
@@ -11,6 +11,8 @@ export interface StatsHand {
   heroSeat: number;
   actions: HandAction[];
   decisionReviews?: PracticeDecisionReview[];
+  /** When the hand was dealt (ISO). */
+  createdAt?: string;
 }
 
 export interface DecisionTally { graded: number; agreed: number }
@@ -20,6 +22,8 @@ export interface EventStats {
   name: string;
   /** When the event started (ISO). */
   createdAt: string;
+  /** When the hero's finish was recorded (ISO); null while the hero is still playing. */
+  finishedAt: string | null;
   buyIn: number;
   entries: number;
   finished: boolean;
@@ -78,16 +82,23 @@ function tally(hands: StatsHand[]) {
   return { preflop, postflop };
 }
 
-/** One row per event, with the decisions from the player's own hands in it. */
+/**
+ * One row per event the hero entered, with the decisions from the player's own hands in it. Events watched without
+ * registering cost nothing and are left out, as in the bankroll.
+ */
 export function eventStats(events: TournamentSummary[], hands: StatsHand[]): EventStats[] {
   const byEvent = new Map<string, StatsHand[]>();
   for (const hand of hands) byEvent.set(hand.tournamentId, [...(byEvent.get(hand.tournamentId) ?? []), hand]);
-  return events.map((event) => {
+  return events.filter(heroEntered).map((event) => {
     const finish = event.finish;
     const entries = event.fieldSize;
     const middle = finish ? finish.place + (finish.tied - 1) / 2 : null;
+    // Events saved before finish times were recorded use the hero's last hand, which is when they busted or won.
+    const lastHand = (byEvent.get(event.id) ?? []).reduce<string | null>((latest, hand) =>
+      hand.createdAt && (!latest || hand.createdAt > latest) ? hand.createdAt : latest, null);
     return {
-      id: event.id, name: event.name, createdAt: event.createdAt, buyIn: event.buyIn, entries,
+      id: event.id, name: event.name, createdAt: event.createdAt, finishedAt: finish ? event.finishedAt ?? lastHand ?? event.createdAt : null,
+      buyIn: event.buyIn, entries,
       finished: !!finish, prize: finish?.prize ?? null, place: finish?.place ?? null, tied: finish?.tied ?? 1,
       beatField: middle === null ? null : entries > 1 ? 100 * (entries - middle) / (entries - 1) : 100,
       cashed: finish ? finish.prize > 0 : null,
@@ -139,19 +150,25 @@ export interface PeriodStats {
 const rate = ({ graded, agreed }: DecisionTally) => graded ? 100 * agreed / graded : null;
 const average = (values: number[]) => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
 
-/** Totals per period in date order, with running profit and ROI. */
+/**
+ * Totals per period in date order, with running profit and ROI. Buy-ins and decisions belong to the period the event
+ * started in; prizes, profit, ROI and placement to the period the hero finished in.
+ */
 export function groupStats(rows: EventStats[], period: Period): PeriodStats[] {
-  const groups = new Map<string, { label: string; rows: EventStats[] }>();
-  for (const row of [...rows].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
-    const { key, label } = periodOf(new Date(row.createdAt), period);
-    const group = groups.get(key) ?? { label, rows: [] };
-    group.rows.push(row);
+  const groups = new Map<string, { label: string; rows: EventStats[]; finished: EventStats[] }>();
+  const groupFor = (date: string) => {
+    const { key, label } = periodOf(new Date(date), period);
+    const group = groups.get(key) ?? { label, rows: [], finished: [] };
     groups.set(key, group);
+    return group;
+  };
+  for (const row of [...rows].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    groupFor(row.createdAt).rows.push(row);
+    if (row.finished) groupFor(row.finishedAt ?? row.createdAt).finished.push(row);
   }
   let spentFinished = 0;
   let won = 0;
-  return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([key, { label, rows: inPeriod }]) => {
-    const finished = inPeriod.filter((row) => row.finished);
+  return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([key, { label, rows: inPeriod, finished }]) => {
     const finishedBuyIns = finished.reduce((sum, row) => sum + row.buyIn, 0);
     const prizes = finished.reduce((sum, row) => sum + (row.prize ?? 0), 0);
     spentFinished += finishedBuyIns;

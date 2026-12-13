@@ -40,11 +40,45 @@ function defaultDraft(preset: StructurePreset = 'regular') {
   return {
     preset, name: presetName(preset, players), players, stack: String(STRUCTURE_PRESETS[preset].stack), buyIn: '2.00',
     opponents: 'mixed' as TournamentConfig['opponents'],
-    lateRegistration: true, entry: 'regular' as 'regular' | 'late', lateMin: '5', lateMax: '15', lateLevels: '4', fee: '0.20',
+    lateRegistration: true, entry: 'regular' as 'regular' | 'late', lateMin: '5', lateMax: '15', lateLevels: '4',
+    /** Fee as a percent of the buy-in, so it scales when the buy-in changes. */
+    feePercent: String(DEFAULT_FEE_PERCENT), guarantee: '',
     levels: presetDraftLevels(preset),
   };
 }
 type Draft = ReturnType<typeof defaultDraft>;
+
+/** A typical online fee for low buy-ins. Editable per event. */
+const DEFAULT_FEE_PERCENT = 10;
+
+/** The fee in cents for the draft's buy-in, rounded to the nearest cent, or NaN when either field is invalid. */
+function draftFee(draft: Draft): number {
+  const buyIn = cents(draft.buyIn);
+  const percent = Number(draft.feePercent.trim());
+  if (!Number.isSafeInteger(buyIn) || draft.feePercent.trim() === '' || !Number.isFinite(percent) || percent < 0 || percent > 100) return NaN;
+  return Math.round(buyIn * percent / 100);
+}
+
+/** Each entry's addition to the prize pool, and the guarantee if one is set (NaN when invalid). */
+function poolTerms(draft: Draft) {
+  const fee = draftFee(draft);
+  const guarantee = draft.guarantee.trim() === '' ? null : cents(draft.guarantee);
+  return { fee, perEntry: cents(draft.buyIn) - fee, guarantee };
+}
+
+const poolFor = (entries: number, perEntry: number, guarantee: number | null) => Math.max(guarantee ?? 0, entries * perEntry);
+
+/** Buy-in breakdown shown beside the buy-in: fee, contribution to the pool and any guarantee. */
+function BuyInBreakdown({ draft }: { draft: Draft }) {
+  const buyIn = cents(draft.buyIn);
+  const { fee, perEntry, guarantee } = poolTerms(draft);
+  if (!Number.isSafeInteger(buyIn) || !Number.isSafeInteger(fee)) return <p className="small field-error">Enter a buy-in and a fee from 0% to 100%.</p>;
+  if (guarantee !== null && !(Number.isSafeInteger(guarantee) && guarantee > 0)) return <p className="small field-error">Enter a guaranteed prize pool above $0, or leave it empty.</p>;
+  const pool = `${formatDollars(Math.max(0, perEntry))} of each ${formatDollars(buyIn)} entry goes to the prize pool and ${formatDollars(fee)} is the fee`;
+  const problem = buyIn === 0 ? guarantee === null ? 'A free event needs a guaranteed prize pool.' : null
+    : perEntry <= 0 && guarantee === null ? 'The fee takes the whole buy-in, so the prize pool would be $0.' : null;
+  return <p className={`small ${problem ? 'field-error' : 'muted'}`}>{buyIn === 0 ? 'Free entry' : pool}{guarantee !== null ? ` · ${formatDollars(guarantee)} guaranteed` : ''}.{problem ? ` ${problem}` : ''}</p>;
+}
 
 /** Expected field make-up for the buy-in. Each opponent is drawn independently, so a table can differ. */
 function MixSummary({ buyIn }: { buyIn: number }) {
@@ -59,7 +93,7 @@ function EventSummary({ draft }: { draft: Draft }) {
   const players = whole(draft.players);
   const stack = whole(draft.stack);
   const firstBB = whole(draft.levels[0]?.bb ?? '');
-  const perEntry = cents(draft.buyIn) - (draft.lateRegistration ? cents(draft.fee) : 0);
+  const { perEntry, guarantee } = poolTerms(draft);
   if (!Number.isSafeInteger(players) || players < 2 || players > MAX_FIELD || !Number.isSafeInteger(stack) || stack <= 0) {
     return <p className="small muted">Enter 2 to {MAX_FIELD} players and a starting stack.</p>;
   }
@@ -76,8 +110,8 @@ function EventSummary({ draft }: { draft: Draft }) {
   } else parts.push('no late registration');
   // Payouts follow the final field; with late registration this is the opening field's minimum.
   const entries = players - Number(draft.lateRegistration && draft.entry === 'late');
-  if (Number.isSafeInteger(perEntry) && perEntry > 0) {
-    parts.push(`pays ${paidPlaces(entries)}${draft.lateRegistration ? '+' : ''} places from ${formatDollars(entries * perEntry)}${draft.lateRegistration ? '+' : ''}`);
+  if (Number.isSafeInteger(perEntry) && poolFor(entries, perEntry, guarantee) > 0) {
+    parts.push(`pays ${paidPlaces(entries)}${draft.lateRegistration ? '+' : ''} places from ${formatDollars(poolFor(entries, perEntry, guarantee))}${draft.lateRegistration ? '+' : ''}`);
   }
   return <p className="muted">{parts.join(' · ')}</p>;
 }
@@ -85,9 +119,9 @@ function EventSummary({ draft }: { draft: Draft }) {
 /** Payouts follow the final field. Shows the opening field and, with late registration, the fewest and most entries. */
 function StandardPayoutPreview({ draft }: { draft: Draft }) {
   const players = whole(draft.players);
-  const perEntry = cents(draft.buyIn) - (draft.lateRegistration ? cents(draft.fee) : 0);
+  const { perEntry, guarantee } = poolTerms(draft);
   if (!Number.isSafeInteger(players) || players < 2 || players > MAX_FIELD) return <p className="small muted">Enter 2 to {MAX_FIELD} players to preview the payouts.</p>;
-  if (!Number.isSafeInteger(perEntry) || perEntry <= 0) return <p className="small muted">Enter a buy-in larger than the fee to preview the payouts.</p>;
+  if (!Number.isSafeInteger(perEntry) || poolFor(players, perEntry, guarantee) <= 0) return <p className="small muted">Enter a buy-in larger than the fee, or a guarantee, to preview the payouts.</p>;
   // The hero is in the opening field unless they choose to register late; the late rows assume the hero enters.
   const rows: [string, number][] = [['Opening field', players - Number(draft.lateRegistration && draft.entry === 'late')]];
   if (draft.lateRegistration) {
@@ -105,8 +139,8 @@ function StandardPayoutPreview({ draft }: { draft: Draft }) {
     <table className="library">
       <thead><tr><th>Field</th><th>Entries</th><th>Prize pool</th><th>Places paid</th><th>Payouts</th></tr></thead>
       <tbody>{rows.map(([label, entries]) => <tr key={label}><td>{label}</td><td>{entries}</td>
-        <td>{formatDollars(entries * perEntry)}</td><td>{paidPlaces(entries)}</td>
-        <td>{standardPayouts(entries, entries * perEntry).map((prize, i) => `${ordinal(i + 1)} ${formatDollars(prize)}`).join(' · ')}</td></tr>)}</tbody>
+        <td>{formatDollars(poolFor(entries, perEntry, guarantee))}</td><td>{paidPlaces(entries)}</td>
+        <td>{standardPayouts(entries, poolFor(entries, perEntry, guarantee)).map((prize, i) => `${ordinal(i + 1)} ${formatDollars(prize)}`).join(' · ')}</td></tr>)}</tbody>
     </table>
   </>;
 }
@@ -204,17 +238,21 @@ function TournamentLobby() {
     const stack = whole(draft.stack);
     const buyIn = cents(draft.buyIn);
     if (!Number.isSafeInteger(players) || players < 2 || players > MAX_FIELD) { setError(`Enter 2 to ${MAX_FIELD} players.`); return; }
-    if (!Number.isSafeInteger(buyIn) || buyIn <= 0) { setError('Enter a buy-in above $0.'); return; }
+    if (!Number.isSafeInteger(buyIn) || buyIn < 0) { setError('Enter a buy-in of $0 or more.'); return; }
+    const { fee, perEntry, guarantee } = poolTerms(draft);
+    if (!Number.isSafeInteger(fee)) { setError('Enter a fee from 0% to 100% of the buy-in.'); return; }
+    if (guarantee !== null && !(Number.isSafeInteger(guarantee) && guarantee > 0)) { setError('Enter a guaranteed prize pool above $0, or leave it empty.'); return; }
     // A fixed field pays the standard structure for its size. With registration, payouts follow the final field.
-    const standard = standardPayouts(players, players * buyIn);
+    const standard = standardPayouts(players, poolFor(players, perEntry, guarantee));
     const config: TournamentConfig = {
-      name: draft.name.trim(), buyIn, opponents: draft.opponents, ...(draft.opponents === 'mixed' ? { opponentMix: 'buy-in' } : {}),
+      name: draft.name.trim(), buyIn, fee, ...(guarantee !== null ? { guarantee } : {}),
+      opponents: draft.opponents, ...(draft.opponents === 'mixed' ? { opponentMix: 'buy-in' } : {}),
       stacks: Array<number>(players).fill(stack), payouts: Array.from({ length: players }, (_, i) => standard[i] ?? 0),
-      ...(STRUCTURE_PRESETS[draft.preset].format === 'hyper' ? {} : { format: 'other' }),
+      format: STRUCTURE_PRESETS[draft.preset].format,
       ...(randomizeStacks ? { randomizeStacks: true } : {}),
       ...(draft.lateRegistration ? { registration: {
         entry: draft.entry, lateEntries: whole(draft.lateMin), lateEntriesMax: whole(draft.lateMax), lateLevels: whole(draft.lateLevels),
-        lateStack: stack, fee: cents(draft.fee), structure: 'standard',
+        lateStack: stack, fee, structure: 'standard',
       } } : {}),
       levels: draft.levels.map((level, index) => ({
         sb: whole(level.sb), bb: whole(level.bb), ante: level.anteType === 'none' ? 0 : whole(level.ante),
@@ -258,11 +296,14 @@ function TournamentLobby() {
           </select></label>
           <label>Players at the start<input inputMode="numeric" value={draft.players} disabled={busy} onChange={(e) => changeSetup({ players: e.target.value })} /></label>
           <label>Buy-in ($)<input inputMode="decimal" value={draft.buyIn} disabled={busy} onChange={(e) => setDraft({ ...draft, buyIn: e.target.value })} /></label>
+          <label>Fee (% of buy-in)<input inputMode="decimal" value={draft.feePercent} disabled={busy} onChange={(e) => setDraft({ ...draft, feePercent: e.target.value })} /></label>
+          <label>Guaranteed pool ($, optional)<input inputMode="decimal" value={draft.guarantee} disabled={busy} placeholder="None" onChange={(e) => setDraft({ ...draft, guarantee: e.target.value })} /></label>
           <label>Opponents<select value={draft.opponents} disabled={busy} onChange={(e) => setDraft({ ...draft, opponents: e.target.value as TournamentConfig['opponents'] })}>
             <option value="mixed">Mix for the buy-in</option>
             {OPPONENT_TYPES.map((type) => <option key={type} value={type}>All {OPPONENT_LABEL[type]}</option>)}
           </select></label>
         </div>
+        <BuyInBreakdown draft={draft} />
         <EventSummary draft={draft} />
         <div className="row wrap">
           <label className="inline" title="Deals unequal stacks from the same chip total and picks a random opening button.">
@@ -290,10 +331,9 @@ function TournamentLobby() {
               <label>Fewest late entries<input inputMode="numeric" value={draft.lateMin} disabled={busy} onChange={(e) => setDraft({ ...draft, lateMin: e.target.value })} /></label>
               <label>Most late entries<input inputMode="numeric" value={draft.lateMax} disabled={busy} onChange={(e) => setDraft({ ...draft, lateMax: e.target.value })} /></label>
               <label>Last late-registration level<input inputMode="numeric" value={draft.lateLevels} disabled={busy} onChange={(e) => setDraft({ ...draft, lateLevels: e.target.value })} /></label>
-              <label>Fee included in buy-in ($)<input inputMode="decimal" value={draft.fee} disabled={busy} onChange={(e) => setDraft({ ...draft, fee: e.target.value })} /></label>
             </div>
             <p className="small muted">The number of late opponents is drawn from this range when the event starts and stays hidden until they arrive.
-              Late entrants get the full starting stack. The fee stays out of the prize pool.</p>
+              Late entrants get the full starting stack and pay the same buy-in and fee.</p>
           </>}
           <h3>Payouts</h3>
           <StandardPayoutPreview draft={draft} />

@@ -1,6 +1,6 @@
 import { referenceTableSizes, type ChartRevision } from './charts.ts';
 import { seededRandom } from './drill.ts';
-import type { ProfileRevision } from './opponents.ts';
+import { drawTraits, type ProfileRevision } from './opponents.ts';
 import { bbSeat } from './positions.ts';
 import { reviewPracticeDecision } from './practiceReview.ts';
 import { replayHand, type Replay } from './replay.ts';
@@ -9,7 +9,7 @@ import {
   advanceRegistration, newTournamentRegistration, registerTournamentHero, registrationPayouts, registrationSnapshot, standardPayouts, type TournamentRegistration,
 } from './tournamentRegistration.ts';
 import { prepareTournamentTables, seatTournamentField, tableDeal, TABLE_CAPACITY, type TournamentMove, type TournamentTable } from './tournamentTables.ts';
-import { CLASSIC_OPPONENT_TYPES, OPPONENT_TYPES, type Blinds, type HandAction, type HandRecord, type OpponentType, type RandomOpponentChoice } from './types.ts';
+import { CLASSIC_OPPONENT_TYPES, OPPONENT_TYPES, TOURNAMENT_FORMAT_LABELS, type Blinds, type OpponentTraits, type TournamentFormat, type TournamentPressure, type HandAction, type HandRecord, type OpponentType, type RandomOpponentChoice } from './types.ts';
 
 export interface TournamentLevel extends Blinds {
   hands: number;
@@ -17,8 +17,17 @@ export interface TournamentLevel extends Blinds {
 
 export interface TournamentConfig {
   name: string;
-  format?: 'hyper' | 'other';
+  /** The structure played. Events saved before Regular, Turbo and Deepstack were recorded used 'other' for them. */
+  format?: TournamentFormat;
+  /** Total cost of an entry in cents, fee included. */
   buyIn: number;
+  /**
+   * Part of each buy-in kept as the fee, in cents, whether or not late registration is open. Older events kept a fee
+   * only in `registration.fee`; when both are present they agree.
+   */
+  fee?: number;
+  /** A guaranteed prize pool in cents: the pool is the larger of the guarantee and the entries' contributions. */
+  guarantee?: number;
   stacks: number[];
   payouts: number[];
   levels: TournamentLevel[];
@@ -81,10 +90,10 @@ export type StructurePreset = 'deepstack' | 'regular' | 'turbo' | 'hyper';
  * Starting depth and level length for common tournament speeds. Levels count the hero's hands. Deeper stacks and
  * longer levels leave more play before the antes and blinds force all-ins.
  */
-export const STRUCTURE_PRESETS: Record<StructurePreset, { label: string; stack: number; handsPerLevel: number; format: 'hyper' | 'other' }> = {
-  deepstack: { label: 'Deepstack', stack: 20000, handsPerLevel: 15, format: 'other' },
-  regular: { label: 'Regular', stack: 10000, handsPerLevel: 10, format: 'other' },
-  turbo: { label: 'Turbo', stack: 5000, handsPerLevel: 6, format: 'other' },
+export const STRUCTURE_PRESETS: Record<StructurePreset, { label: string; stack: number; handsPerLevel: number; format: TournamentFormat }> = {
+  deepstack: { label: 'Deepstack', stack: 20000, handsPerLevel: 15, format: 'deepstack' },
+  regular: { label: 'Regular', stack: 10000, handsPerLevel: 10, format: 'regular' },
+  turbo: { label: 'Turbo', stack: 5000, handsPerLevel: 6, format: 'turbo' },
   hyper: { label: 'Hyper', stack: 2500, handsPerLevel: 3, format: 'hyper' },
 };
 
@@ -139,7 +148,12 @@ interface Player {
   type: OpponentType;
   stack: number;
   finish: Finish | null;
+  /** The player's own lasting tendencies; events saved before traits have none. */
+  traits?: OpponentTraits;
 }
+
+/** Each player's traits come from a stream of their own, so the deal and every other draw stay the same. */
+const traitsFor = (seed: number, seat: number) => drawTraits(seededRandom(stepSeed(seed, -5000 - seat)));
 
 interface DealtHand {
   sim: Omit<Simulation, 'preflopCharts'>;
@@ -175,6 +189,8 @@ export interface Tournament {
   profiles: Partial<Record<OpponentType, number>>;
   current: DealtHand | null;
   history: CompletedHand[];
+  /** When the hero's finish was first recorded (ISO). Events saved before this have none. */
+  heroFinishedAt?: string;
   field?: { tables: TournamentTable[]; backgroundHands: number };
   registration?: { state: TournamentRegistration; roundsPlayed: number };
   /** Rounds the remaining field played after the hero was out. Events with registration count rounds there instead. */
@@ -192,8 +208,13 @@ export interface TournamentSummary {
   level: number;
   completed: number;
   finish: Finish | null;
+  /** When the hero's finish was recorded (ISO), if known. */
+  finishedAt?: string;
   entryStatus?: 'waiting' | 'missed' | 'eliminated';
 }
+
+/** Whether the hero bought into the event. An event watched without registering costs nothing. */
+export const heroEntered = (entry: Pick<TournamentSummary, 'entryStatus'>) => entry.entryStatus !== 'waiting' && entry.entryStatus !== 'missed';
 
 export interface TournamentView extends TournamentSummary {
   revision: number;
@@ -216,9 +237,19 @@ const object = (value: unknown): value is Record<string, unknown> =>
 
 export function tournamentConfigProblem(value: unknown): string | null {
   if (!object(value)) return 'Enter tournament settings.';
-  const { name, buyIn, stacks, payouts, levels, opponents, opponentMix, randomizeStacks, format, registration } = value;
+  const { name, buyIn, stacks, payouts, levels, opponents, opponentMix, randomizeStacks, format, registration, fee, guarantee } = value;
   if (typeof name !== 'string' || !name.trim() || name.length > 80 || !amount(buyIn)) return 'Enter a name and a valid buy-in.';
-  if (format !== undefined && format !== 'hyper' && format !== 'other') return 'Choose a supported tournament format.';
+  if (format !== undefined && (typeof format !== 'string' || !Object.hasOwn(TOURNAMENT_FORMAT_LABELS, format))) return 'Choose a supported tournament format.';
+  if (fee !== undefined && (!amount(fee) || fee > buyIn)) return 'The entry fee must fit within the buy-in.';
+  if (guarantee !== undefined && !amount(guarantee, 1)) return 'Enter a guaranteed prize pool above $0, or leave it empty.';
+  const registrationFee = object(registration) ? registration.fee : undefined;
+  if (fee !== undefined && registrationFee !== undefined && fee !== registrationFee) return 'The entry fee must be the same for every entry.';
+  const keptFee = typeof fee === 'number' ? fee : typeof registrationFee === 'number' ? registrationFee : 0;
+  // Every paid entry must add to the prize pool unless a guarantee funds it.
+  if (guarantee === undefined && typeof buyIn === 'number' && buyIn > 0 && keptFee >= buyIn) {
+    return 'The fee takes the whole buy-in, so the prize pool would be $0. Lower the fee or add a guaranteed prize pool.';
+  }
+  if (guarantee === undefined && buyIn === 0) return 'A free event needs a guaranteed prize pool.';
   if (!Array.isArray(stacks) || stacks.length < 2 || stacks.length > MAX_FIELD || !stacks.every((stack) => amount(stack, 1))) {
     return `Enter 2 to ${MAX_FIELD} players with a positive whole-chip starting stack.`;
   }
@@ -294,7 +325,7 @@ export function newTournament(id: string, seed: number, config: TournamentConfig
     : late?.lateEntries;
   let registration = late && newTournamentRegistration({
     openingEntries: config.stacks.length - 1, lateEntries: lateEntries!,
-    lateLevels: late.lateLevels, buyIn: config.buyIn, fee: late.fee,
+    lateLevels: late.lateLevels, buyIn: config.buyIn, fee: late.fee, ...(config.guarantee ? { guarantee: config.guarantee } : {}),
   }, stepSeed(seed, -10));
   if (registration && config.registration?.entry === 'regular') registration = registerTournamentHero(registration);
   if (registration) for (const _ of registration.openingArrivals) registration = advanceRegistration(registration);
@@ -305,6 +336,7 @@ export function newTournament(id: string, seed: number, config: TournamentConfig
     players: (startingStacks ?? config.stacks).map((stack, index) => ({
       seat: index + 1, stack: index === 0 && waitForHero ? 0 : stack, finish: null,
       type: index === 0 ? 'unknown' : drawOpponent(config, random),
+      ...(index === 0 ? {} : { traits: traitsFor(seed, index + 1) }),
     })),
     profiles: Object.fromEntries(OPPONENT_TYPES.map((type) => [type, profiles[type].revision])) as Tournament['profiles'],
     current: null,
@@ -361,6 +393,7 @@ export function tournamentSummary(tournament: Tournament): TournamentSummary {
     level: (tournament.playedOut ? levelAt(config, roundsPlayed(tournament) - 1).index
       : current?.level ?? levelAt(config, roundsPlayed(tournament)).index) + 1, completed: history.length,
     finish: snapshot?.phase === 'late' ? null : finish,
+    ...(finish && tournament.heroFinishedAt && snapshot?.phase !== 'late' ? { finishedAt: tournament.heroFinishedAt } : {}),
     ...(entryStatus ? { entryStatus } : {}),
   };
 }
@@ -462,7 +495,8 @@ function admitPlayers(tournament: Tournament, count: number, hero = false) {
   for (let i = 0; i < count; i++) {
     const seat = tournament.players.length + 1;
     const random = seededRandom(stepSeed(tournament.seed, -1000 - seat));
-    tournament.players.push({ seat, stack: tournament.config.registration!.lateStack, finish: null, type: drawOpponent(tournament.config, random) });
+    tournament.players.push({ seat, stack: tournament.config.registration!.lateStack, finish: null, type: drawOpponent(tournament.config, random),
+      traits: traitsFor(tournament.seed, seat) });
   }
 }
 
@@ -556,6 +590,10 @@ function tournamentSimulation(tournament: Tournament, profiles: TournamentProfil
     return { seat: i + 1, name: `Player ${player.seat}`, stack: player.stack, type: player.type };
   });
   const seatTypes = Object.fromEntries(seats.map((seat) => [seat.seat, seat.type]));
+  const traits = Object.fromEntries(lineup.flatMap((playerId, i) => {
+    const player = tournament.players[playerId - 1];
+    return player.traits && playerId !== HERO ? [[String(i + 1), player.traits]] : [];
+  }));
   const sizes = referenceTableSizes('tournament', lineup.length, vacantPositions);
   const preflopCharts = charts.filter(({ chart }) => chart.spot.gameType === 'tournament' && sizes.includes(chart.spot.tableSize));
   return createSimulation({
@@ -568,8 +606,19 @@ function tournamentSimulation(tournament: Tournament, profiles: TournamentProfil
     },
     buttonSeat, vacantPositions, heroSeat, seats, types: seatTypes, profiles, preflopCharts,
     start: { kind: 'tournament', tournamentId: tournament.id, handNumber: number, ...(tableNumber === undefined ? {} : { tableNumber }) },
-    prior: [], knownHole: {}, knownBoard: [], seed,
+    prior: [], knownHole: {}, knownBoard: [], seed, traits, pressure: tournamentPressure(tournament),
   });
+}
+
+/** The payout and field facts every player can see at the deal. Payouts are the current schedule until they lock. */
+function tournamentPressure(tournament: Tournament): TournamentPressure {
+  const alive = tournament.players.filter((player) => player.stack > 0).map((player) => player.stack);
+  const schedule = tournamentRegistrationView(tournament)?.payouts ?? tournament.config.payouts;
+  const total = alive.reduce((sum, stack) => sum + stack, 0);
+  return {
+    playersLeft: alive.length, payouts: schedule.filter((prize) => prize > 0),
+    averageStack: alive.length ? Math.round(total / alive.length) : 0, shortestStack: alive.length ? Math.min(...alive) : 0,
+  };
 }
 
 function prepareRound(tournament: Tournament, players: number[], round: number) {

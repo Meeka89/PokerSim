@@ -18,7 +18,7 @@ const profiles = () => Object.fromEntries(store.listProfiles().map((p) => [p.pro
 
 describe('opponent types in the store', () => {
   it('seeds regular, unknown, rookie, and maniac at revision 1', () => {
-    expect(store.schemaVersion()).toBe(23);
+    expect(store.schemaVersion()).toBe(25);
     expect(store.listProfiles().map((p) => [p.profile.id, p.revision])).toEqual([['regular', 1], ['unknown', 1], ['rookie', 1], ['maniac', 1]]);
   });
 

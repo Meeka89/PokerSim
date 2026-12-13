@@ -3,6 +3,7 @@ import { cardLabel } from '../engine/cards.ts';
 import { formatBB, stakesLabel } from '../engine/money.ts';
 import { replayHand } from '../engine/replay.ts';
 import { outcomeSummary } from '../engine/showdown.ts';
+import { traitsLabel } from '../engine/opponents.ts';
 import { OPPONENT_LABEL } from '../engine/sim.ts';
 import type { HandRecord, PracticeDecisionReview } from '../engine/types.ts';
 import { api, type HandSummary } from './api.ts';
@@ -106,7 +107,10 @@ export function ReplayView({ handId }: { handId: string }) {
       </div>
       {origin && (
         <div className="alert decision">
-          Practice hand vs {origin.opponents.map((o) => `${rep.positions[o.seat]} ${OPPONENT_LABEL[o.type]} (rev ${o.profileRevision})`).join(', ')}.{' '}
+          Practice hand vs {origin.opponents.map((o) => {
+            const lean = traitsLabel(o.type, o.traits);
+            return `${rep.positions[o.seat]} ${OPPONENT_LABEL[o.type]}${lean ? `, ${lean}` : ''} (rev ${o.profileRevision})`;
+          }).join(', ')}.{' '}
           {origin.start.kind === 'hand' && <>Started from <a href={`#/hand/${origin.start.sourceHandId}`}>the logged hand</a> at action {origin.start.sourceActionIndex + 1}. </>}
           {origin.start.kind === 'chart' && <>Started from a chart spot (revision {origin.start.chartRevision}). </>}
           {origin.start.kind === 'fresh' && (random ? <>A random {settings.game.type} deal. </> : <>A fresh deal. </>)}

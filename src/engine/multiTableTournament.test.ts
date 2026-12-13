@@ -13,8 +13,9 @@ import { standardPayouts } from './tournamentRegistration.ts';
 import { physicalSeatNumbers, prepareTournamentTables, seatTournamentField, tableDeal } from './tournamentTables.ts';
 import type { HandRecord } from './types.ts';
 
+// These seeded runs check seating, balancing and payouts through exact play, so they pin the policy they were written for.
 const profiles = Object.fromEntries(defaultProfiles('2026-12-02T00:00:00Z').map((profile) => [profile.id, {
-  profile, revision: 1, savedAt: profile.updatedAt, note: '',
+  profile: { ...profile, policyVersion: 2 as const }, revision: 1, savedAt: profile.updatedAt, note: '',
 }])) as TournamentProfiles;
 
 const liveConfig = {

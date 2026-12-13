@@ -30,5 +30,8 @@ describe('exact amounts in big blinds', () => {
     expect(blindsLabel(cash)).toBe('0.4/1 BB');
     expect(gameLabel({ ...tourney, game: { ...(tourney.game as TournamentInfo), name: 'Daily Hyper' } })).toBe('Tournament $2.00 hyper · Daily Hyper');
     expect(blindsLabel(tourney)).toBe('0.5/1 BB, BB ante 1 BB');
+    const game = tourney.game as TournamentInfo;
+    expect(gameLabel({ ...tourney, game: { ...game, buyIn: null, format: null } })).toBe('Tournament (buy-in unknown) · format unknown');
+    expect(gameLabel({ ...tourney, game: { ...game, buyIn: 0, format: 'deepstack' } })).toBe('Tournament $0.00 deepstack');
   });
 });

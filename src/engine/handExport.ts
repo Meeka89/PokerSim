@@ -33,7 +33,7 @@ function handHistory(hand: HandRecord): string {
   ];
   const game = hand.settings.game;
   if (game.type === 'tournament') {
-    lines.push(`Tournament format ${game.format} · level ${game.level ?? 'unknown'} · players remaining ${game.playersRemaining ?? 'unknown'}`);
+    lines.push(`Tournament format ${game.format ?? 'unknown'} · level ${game.level ?? 'unknown'} · players remaining ${game.playersRemaining ?? 'unknown'}`);
   }
   if (hand.origin.kind === 'simulated') {
     const { start, seed, opponents } = hand.origin;
@@ -87,6 +87,12 @@ function handHistory(hand: HandRecord): string {
       lines.push(`Action ${review.actionIndex + 1} · ${review.street} · ${review.chosen} · ${review.reference}`);
       lines.push(`Reference frequencies ${options || 'unavailable'}. ${review.explanation}`);
       if (review.facts?.length) lines.push(review.facts.map(({ label, value }) => `${label}: ${value}`).join(' · '));
+      const now = review.recalculated;
+      if (now) {
+        lines.push(`Recalculated with corrected rules (saved grade above is kept): ${now.chosen} · ${now.frequency === null ? 'not graded' : `${now.frequency}%`} · ${now.reference}`);
+        lines.push(now.explanation);
+        if (now.facts?.length) lines.push(now.facts.map(({ label, value }) => `${label}: ${value}`).join(' · '));
+      }
     }
   }
   const issues = [...rep.setupErrors, ...rep.issues.filter((i) => i.level === 'error' && i.actionIndex === undefined).map((i) => i.message)];

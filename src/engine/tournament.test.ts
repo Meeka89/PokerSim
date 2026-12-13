@@ -80,10 +80,11 @@ describe('single-table hyper tournament', () => {
   it('uses the same payout snapshot for a turn all-in and evaluates only the cards shown on the turn', () => {
     const event = bubbleDecision();
     const { sim } = event.current!;
-    sim.hand.actions[4].to = 250;
+    // An 8 BB open leaves 4 BB behind, so the Regular's 10.5 BB turn bet with KK puts the hero all-in.
+    sim.hand.actions[4].to = 800;
     sim.hand.actions.push({ seat: 1, type: 'call' },
       { seat: 1, type: 'check' }, { seat: 6, type: 'check' },
-      { seat: 1, type: 'check' }, { seat: 6, type: 'bet', to: 1750 });
+      { seat: 1, type: 'check' }, { seat: 6, type: 'bet', to: 1050 });
     sim.fullBoard = ['As', '4d', '7s', '9h', 'Jc'];
     sim.hand.holeCards[1] = ['Ac', 'Jd'];
     expect(advance(sim, profiles).kind).toBe('hero');
@@ -103,7 +104,7 @@ describe('single-table hyper tournament', () => {
     sim.hand.actions.push({ seat: 1, type: 'call' },
       { seat: 1, type: 'check' }, { seat: 6, type: 'check' },
       { seat: 1, type: 'check' }, { seat: 6, type: 'check' },
-      { seat: 1, type: 'check' }, { seat: 6, type: 'bet', to: 100 });
+      { seat: 1, type: 'check' }, { seat: 6, type: 'bet', to: 390 });
     expect(advance(sim, profiles).kind).toBe('hero');
     const hand = actInTournament(event, { seat: 1, type: 'call' }, profiles, [])!;
     const facts = hand.decisionReviews![0].facts!;
@@ -264,5 +265,31 @@ describe('single-table hyper tournament', () => {
     actInTournament(event, { seat: 1, type: 'raise', to: 750 }, profiles, charts);
     expect(hand.actions[0].to).toBe(750);
     expect(hand.decisionReviews?.[0]).toMatchObject({ frequency: 100, reference: expect.stringContaining('chart revision 1') });
+  });
+});
+
+describe('tournament fees and prize pools', () => {
+  const base = { ...HYPER_DEFAULTS, buyIn: 20, payouts: [20, 0, 0, 0, 0, 0, 0] };
+  it('rejects a paid event whose fee takes the whole buy-in, with or without late registration', async () => {
+    const { tournamentConfigProblem, MTT_DEFAULTS } = await import('./tournament.ts');
+    expect(tournamentConfigProblem({ ...base, fee: 20 })).toContain('prize pool would be $0');
+    expect(tournamentConfigProblem({ ...base, fee: 2 })).toBeNull();
+    const registration = { entry: 'regular' as const, lateEntries: 2, lateLevels: 2, lateStack: 5000, fee: 20, structure: 'standard' as const };
+    const late = { ...MTT_DEFAULTS, buyIn: 20, registration };
+    expect(tournamentConfigProblem(late)).toContain('prize pool would be $0');
+    expect(tournamentConfigProblem({ ...late, fee: 2, registration: { ...late.registration, fee: 2 } })).toBeNull();
+    expect(tournamentConfigProblem({ ...late, fee: 3, registration: { ...late.registration, fee: 2 } })).toContain('same for every entry');
+    // A guarantee funds a free event or one whose whole buy-in is the fee.
+    expect(tournamentConfigProblem({ ...base, buyIn: 0, fee: 0 })).toContain('guaranteed prize pool');
+    expect(tournamentConfigProblem({ ...base, buyIn: 0, fee: 0, guarantee: 500 })).toBeNull();
+    expect(tournamentConfigProblem({ ...base, fee: 20, guarantee: 500 })).toBeNull();
+  });
+
+  it('saves the selected structure as the hand format', () => {
+    for (const format of ['regular', 'turbo', 'deepstack'] as const) {
+      const event = newTournament(`format-${format}`, 3, { ...base, format }, profiles);
+      dealTournamentHand(event, profiles, [], 9);
+      expect(event.current!.sim.hand.settings.game).toMatchObject({ type: 'tournament', format });
+    }
   });
 });

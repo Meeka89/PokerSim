@@ -9,12 +9,12 @@ import { actionForChartOption, classFrequencies, matchChart, rangeOptionForActio
 import { preflopContext } from './decisions.ts';
 import { buildDrillHand, seededRandom } from './drill.ts';
 import { BUILT_IN_PRESETS, newHand } from './hand.ts';
-import { profileActionFrequencies, profileDecider, preflopChoice, preflopSituation, studyChartShare, type DecisionMaker, type OpponentView, type ProfileRevision, type ViewAction } from './opponents.ts';
+import { payoutPressure, profileActionFrequencies, profileDecider, preflopChoice, preflopSituation, studyChartShare, type DecisionMaker, type OpponentView, type PressureView, type ProfileRevision, type ViewAction } from './opponents.ts';
 import { positionNames } from './positions.ts';
 import { cardsToClass, classCombos, ALL_CLASSES, type HandClass } from './range.ts';
-import { checkAction, legalOptions, potTotal, replayHand, type LegalOptions, type Replay, type TableState } from './replay.ts';
-import { CLASSIC_OPPONENT_TYPES, OPPONENT_TYPES, type Card, type GameSettings, type HandAction, type HandRecord, type MaybeCard, type OpponentType,
-  type RandomOpponentChoice, type SeatSetup, type SimulationStart, type Street, type Units } from './types.ts';
+import { checkAction, largestOtherCommitment, legalOptions, potTotal, replayHand, type LegalOptions, type Replay, type TableState } from './replay.ts';
+import { CLASSIC_OPPONENT_TYPES, OPPONENT_TYPES, type Card, type GameSettings, type HandAction, type HandRecord, type MaybeCard, type OpponentTraits, type OpponentType,
+  type RandomOpponentChoice, type TournamentPressure, type SeatSetup, type SimulationStart, type Street, type Units } from './types.ts';
 
 export interface SimConfig {
   id: string;
@@ -36,6 +36,10 @@ export interface SimConfig {
   profiles: Record<OpponentType, ProfileRevision>;
   preflopCharts?: ChartRevision[];
   seed: number;
+  /** Lasting traits per non-hero seat, for players who keep an identity (tournaments). */
+  traits?: Record<string, OpponentTraits>;
+  /** Tournament payout and field facts at the deal. */
+  pressure?: TournamentPressure;
 }
 
 export interface Simulation {
@@ -72,9 +76,26 @@ function viewHistory(rep: Pick<Replay, 'actions' | 'positions'>): ViewAction[] {
   }));
 }
 
+/** Tournament payout pressure as one seat sees it, from the facts saved on the hand. */
+function pressureView(hand: HandRecord, state: TableState, seat: number): PressureView | undefined {
+  const facts = hand.origin.kind === 'simulated' ? hand.origin.pressure : undefined;
+  if (!facts || facts.averageStack <= 0) return undefined;
+  const chipsOf = (player: TableState['seats'][number]) => (player.stack ?? 0) + player.total;
+  const actor = state.seats.find((player) => player.seat === seat)!;
+  const mine = chipsOf(actor);
+  return {
+    payout: payoutPressure(facts.playersLeft, facts.payouts),
+    covered: state.seats.some((player) => player.seat !== seat && !player.folded && player.street > actor.street && chipsOf(player) >= mine),
+    stackRatio: mine / facts.averageStack,
+    shorterElsewhere: facts.shortestStack * 3 < mine,
+  };
+}
+
 function publicDecisionView(hand: HandRecord, state: TableState, seat: number, legal: LegalOptions, history: ViewAction[]): Omit<OpponentView, 'holeCards'> {
   const street = state.phase as Street;
   const actor = state.seats.find((player) => player.seat === seat)!;
+  const traits = hand.origin.kind === 'simulated' ? hand.origin.opponents.find((entry) => entry.seat === seat)?.traits : undefined;
+  const pressure = pressureView(hand, state, seat);
   const live = state.seats.filter((player) => !player.folded);
   const order = (seat: number) => (seat - hand.buttonSeat - 1 + state.seats.length) % state.seats.length;
   const maxContribution = actor.total + legal.toCall;
@@ -94,6 +115,9 @@ function publicDecisionView(hand: HandRecord, state: TableState, seat: number, l
     lastToAct: live.every((player) => player.allIn || order(player.seat) <= order(actor.seat)),
     contestablePot: legal.toCall === 0 ? potTotal(state)
       : state.dead + state.seats.reduce((total, player) => total + Math.min(player.total, maxContribution), 0),
+    committed: actor.street,
+    ...(traits ? { traits } : {}),
+    ...(pressure ? { pressure } : {}),
   };
 }
 
@@ -121,14 +145,15 @@ function sampleConsistentHand(seat: number, config: SimConfig, hand: HandRecord,
     const match = findPreflopChart(config.preflopCharts, hand, priorReplay.positions, r.before, seat, prior.map((x) => x.action));
     const entry = match?.revision;
     const legal = r.before && legalOptions(r.before, hand.settings.blinds.bb);
-    const option = entry && legal && rangeOptionForAction(entry.chart, legal, r.action, hand.settings.blinds.bb, match?.depthDifference);
+    const option = entry && legal && rangeOptionForAction(entry.chart, legal, r.action, hand.settings.blinds.bb, match?.depthDifference,
+      r.before ? largestOtherCommitment(r.before, seat) : null);
     if (entry && option) {
       references.add(`${entry.chart.name} (rev ${entry.revision})`);
       return (c: HandClass) => (entry.chart.frequencies[c]?.[option.key] ?? 0) / 100;
     }
     references.add(profile.name);
     const history = viewHistory({ positions: priorReplay.positions, actions: prior });
-    if (profile.policyVersion === 2 && r.before && legal) {
+    if (profile.policyVersion !== undefined && r.before && legal) {
       const view = publicDecisionView(hand, r.before, seat, legal, history);
       return (c: HandClass) => {
         const actions = profileActionFrequencies(profile, { ...view, holeCards: classCombos(c)[0] });
@@ -211,8 +236,10 @@ export function createSimulation(config: SimConfig): Simulation {
     seed: config.seed,
     opponents: hand.seats.filter((s) => s.seat !== config.heroSeat).map((s) => ({
       seat: s.seat, type: config.types[String(s.seat)], profileRevision: config.profiles[config.types[String(s.seat)]].revision,
+      ...(config.traits?.[String(s.seat)] ? { traits: config.traits[String(s.seat)] } : {}),
     })),
     firstHeroAction: null,
+    ...(config.pressure ? { pressure: config.pressure } : {}),
   };
   hand.seats.forEach((s) => { if (s.seat !== config.heroSeat) s.type = config.types[String(s.seat)]; });
   const sizes = referenceTableSizes(hand.settings.game.type, hand.settings.tableSize, hand.vacantPositions);
