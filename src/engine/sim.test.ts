@@ -255,7 +255,7 @@ describe('starting points', () => {
       { seat: 3, type: 'fold' }, { seat: 4, type: 'fold' }, { seat: 5, type: 'raise', to: 250 },
       { seat: 6, type: 'call' }, { seat: 1, type: 'fold' }, { seat: 2, type: 'fold' }, { seat: 5, type: 'check' },
     ];
-    const { config } = handDecisionConfig({ id: 'copy', seed: 4, profiles, defaultType: 'regular', source, actionIndex: 7 });
+    const { config } = handDecisionConfig({ id: 'copy', seed: 4, profiles, defaultType: 'regular', source, actionIndex: 7, opponentCards: 'shown' });
     const sim = createSimulation(config);
     expect(advance(sim, profiles).kind).toBe('hero');
     expect(sim.hand.holeCards['5'][1]).toBe('Ac');

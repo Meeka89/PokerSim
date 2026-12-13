@@ -8,7 +8,7 @@ export function replayDecisionHref(handId: string, actionIndex: number) {
 }
 
 export function observedDate(hand: ObservedHand): string | null {
-  if (hand.playedAt || hand.sample === 'real') return hand.playedAt;
+  if (hand.playedAt || hand.sample === 'real' || hand.sample === 'picked') return hand.playedAt;
   const created = new Date(hand.createdAt);
   if (Number.isNaN(created.getTime())) return null;
   return `${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, '0')}-${String(created.getDate()).padStart(2, '0')}`;

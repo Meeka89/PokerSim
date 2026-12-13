@@ -4,6 +4,7 @@ import { Library, PresetsPage } from './Library.tsx';
 import { ReplayView } from './ReplayView.tsx';
 import { ChartsPage, useChartBrowserState } from './ChartsPage.tsx';
 import { ChartEditorPage } from './ChartEditor.tsx';
+import { StudyPage } from './StudyPage.tsx';
 import { PostflopCharts } from './PostflopCharts.tsx';
 import { DrillPage } from './DrillPage.tsx';
 import { DrillHistory } from './DrillHistory.tsx';
@@ -54,6 +55,7 @@ const SECTIONS: Section[] = [
   ] },
   { label: 'Study', tabs: [
     { label: 'Charts', href: '#/charts', match: (r) => r[0] === 'charts' },
+    { label: 'Flashcards', href: '#/study', match: (r) => r[0] === 'study' },
     { label: 'Drills', href: '#/drills', match: (r) => r[0] === 'drills' || r[0] === 'drill' },
     { label: 'Trends', href: '#/trends', match: (r) => r[0] === 'trends' },
   ] },
@@ -95,6 +97,7 @@ export function App() {
   else if (route[0] === 'charts' && route[1] === 'postflop') page = <PostflopCharts />;
   else if (route[0] === 'charts' && route[1]) page = <ChartEditorPage routeKey={location.hash} chartId={route[1]} />;
   else if (route[0] === 'charts') page = <ChartsPage browser={chartBrowser} setBrowser={setChartBrowser} />;
+  else if (route[0] === 'study') page = <StudyPage key={location.hash} chartId={route[1]} />;
   else if (route[0] === 'drill' && route[1]) page = <DrillPage key={location.hash} chartId={route[1]} />;
   else if (route[0] === 'drills') page = <DrillHistory />;
   else if (route[0] === 'observed') page = <ObservedPage />;

@@ -13,7 +13,7 @@ import {
   advance, chartSpotConfig, createSimulation, freshDealConfig, handDecisionConfig, heroAct, OPPONENT_LABEL, RANDOM_STACK_BB,
   randomDealConfig, type SimConfig, type Simulation,
 } from '../engine/sim.ts';
-import { OPPONENT_TYPES, type GameSettings, type HandAction, type HandRecord, type OpponentType, type RandomOpponentChoice } from '../engine/types.ts';
+import { OPPONENT_TYPES, type GameSettings, type HandAction, type HandRecord, type OpponentType, type PracticeOpponentCards, type RandomOpponentChoice } from '../engine/types.ts';
 import { api } from './api.ts';
 import { navigate } from './App.tsx';
 import { Table } from './components/Table.tsx';
@@ -66,6 +66,7 @@ export function PlayPage() {
     const type = params.get('type') as OpponentType;
     return OPPONENT_TYPES.includes(type) ? type : 'mixed';
   });
+  const [opponentCards, setOpponentCards] = useState<PracticeOpponentCards>(() => params.get('cards') === 'shown' ? 'shown' : 'sampled');
   const [running, setRunning] = useState<Running | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [saved, setSaved] = useState<{ id: string; error?: string } | null>(null);
@@ -129,7 +130,7 @@ export function PlayPage() {
     const common = { id: crypto.randomUUID(), seed, profiles: p, defaultType: type === 'recorded' || type === 'mixed' ? 'unknown' as const : type };
     if (s.kind === 'hand') {
       const types = type === 'recorded' ? undefined : Object.fromEntries(s.source.seats.map((x) => [String(x.seat), common.defaultType]));
-      return handDecisionConfig({ ...common, types, source: s.source, actionIndex: s.actionIndex });
+      return handDecisionConfig({ ...common, types, source: s.source, actionIndex: s.actionIndex, opponentCards });
     }
     if (s.kind === 'chart') {
       return { config: chartSpotConfig({ ...common, spot: s.chart.chart.spot, chartId: s.chart.chart.id, chartRevision: s.chart.revision, label: s.chart.chart.name }), notes: [] };
@@ -226,12 +227,23 @@ export function PlayPage() {
             </div>
           )}
           {start.kind === 'chart' && <p>{spotLabel(start.chart.chart.spot)}. Play starts at the chart’s decision with your cards dealt at random.</p>}
-          {start.kind === 'hand' && (
-            <p>
-              From <a href={`#/hand/${start.source.id}`}>{start.source.label || 'a logged hand'}</a>, at action {start.actionIndex + 1}. Everything before
-              that stays as recorded, including your cards and the board so far. Opponents' unknown cards and the rest of the board are dealt again each time.
-            </p>
-          )}
+          {start.kind === 'hand' && (() => {
+            const shown = Object.entries(start.source.holeCards).filter(([seat, cards]) => Number(seat) !== start.source.heroSeat && cards.some((card) => card !== null)).length;
+            return <>
+              <p>
+                From <a href={`#/hand/${start.source.id}`}>{start.source.label || 'a logged hand'}</a>, at action {start.actionIndex + 1}. Everything before
+                that stays as recorded, including your cards and the board so far. The rest of the board is dealt again each time.
+              </p>
+              <div className="row wrap" role="radiogroup" aria-label="Opponent cards">
+                <label className="inline"><input type="radio" name="opponent-cards" checked={opponentCards === 'sampled'} onChange={() => setOpponentCards('sampled')} />
+                  {' '}Draw new opponent cards from their ranges</label>
+                <label className="inline"><input type="radio" name="opponent-cards" checked={opponentCards === 'shown'} disabled={shown === 0} onChange={() => setOpponentCards('shown')} />
+                  {' '}Keep the cards they showed{shown === 0 ? ' (none recorded)' : ''}</label>
+              </div>
+              <p className="muted small">New cards follow each opponent&apos;s recorded actions under its assumed type, so you don&apos;t replay against a hand you already know.
+                {opponentCards === 'shown' && shown > 0 ? ' Opponents whose cards were not recorded still get cards drawn from their ranges.' : ''}</p>
+            </>;
+          })()}
           {start.kind === 'fresh' && (
             <p className="muted small">Or start from a <a href="#/charts">chart spot</a> or a logged hand's decision (use "Practice from here" in a replay).</p>
           )}

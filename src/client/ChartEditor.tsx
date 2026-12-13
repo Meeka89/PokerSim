@@ -99,7 +99,17 @@ function ChartEditor({ chartId, groups, onSave }: { chartId: string; groups: Ret
   const [rangeText, setRangeText] = useState('');
   const [rangeError, setRangeError] = useState<string | null>(null);
   const [newRaise, setNewRaise] = useState('');
+  /** Saved charts open read-only: painting or changing a chart that simulated opponents follow takes an explicit Edit. */
+  const [editing, setEditing] = useState(isNew);
+  const [pinned, setPinned] = useState<boolean | null>(null);
   const allowLeaving = useRef(false);
+
+  useEffect(() => {
+    if (isNew) return;
+    let cancelled = false;
+    api.listStudyPins().then((pins) => { if (!cancelled) setPinned(pins.includes(chartId)); }, () => { /* Pinning is optional. */ });
+    return () => { cancelled = true; };
+  }, [chartId, isNew]);
 
   useEffect(() => {
     let cancelled = false;
@@ -173,7 +183,7 @@ function ChartEditor({ chartId, groups, onSave }: { chartId: string; groups: Ret
   if (error) return <div className="alert error">Could not load chart: {error}</div>;
   if (!draft || !shown) return <p>Loading…</p>;
 
-  const readOnly = viewing !== null;
+  const readOnly = viewing !== null || !editing;
   const defaultAction = chartDefaultAction(draft.spot);
   const edit = (fn: (c: Chart) => void) => {
     setDraft((prev) => {
@@ -263,6 +273,7 @@ function ChartEditor({ chartId, groups, onSave }: { chartId: string; groups: Ret
       setDraft(saved.chart);
       onSave(saved);
       setDirty(false);
+      setEditing(false);
       setNote('');
       setStatus(`Saved revision ${saved.revision}`);
       setRevisions(await api.chartRevisions(saved.chart.id));
@@ -295,6 +306,10 @@ function ChartEditor({ chartId, groups, onSave }: { chartId: string; groups: Ret
         {dirty && <span className="unsaved">Unsaved changes</span>}
         {!isNew && !dirty && (
           <>
+            {pinned !== null && <button type="button" aria-pressed={pinned} onClick={async () => {
+              try { setPinned((await api.setStudyPin(draft.id, !pinned)).includes(draft.id)); } catch (e) { setStatus(e instanceof Error ? e.message : String(e)); }
+            }}>{pinned ? '★ Pinned for study' : '☆ Pin for study'}</button>}
+            <button type="button" onClick={() => navigate(`/study/${encodeURIComponent(draft.id)}`)}>Study as flashcards</button>
             <button type="button" onClick={() => navigate(drillUrl('all'))}>Drill all hands</button>
             <button type="button" onClick={() => navigate(drillUrl('mixed'))} disabled={!mixed.length}>Drill mixed hands ({mixed.length})</button>
           </>
@@ -313,6 +328,18 @@ function ChartEditor({ chartId, groups, onSave }: { chartId: string; groups: Ret
         )}
       </div>
       <p className="muted">{spotLabel(draft.spot)} · {draft.provenance.note}</p>
+      {!isNew && !viewing && (editing ? (
+        <div className="alert warning">
+          <strong>Editing.</strong> Simulated opponents that follow the study charts use this chart in new practice and tournament hands, and
+          reviews of new decisions grade against it. Saved hands, events and drill attempts keep the revision they used.{' '}
+          {!dirty && <button type="button" onClick={() => setEditing(false)}>Done editing</button>}
+        </div>
+      ) : (
+        <div className="row wrap">
+          <span className="muted small">Read-only. Click a hand to see its mix.</span>
+          <button type="button" onClick={() => { setEditing(true); setStatus(null); }}>Edit chart</button>
+        </div>
+      ))}
 
       {viewing && (
         <div className="alert warning">
@@ -320,6 +347,7 @@ function ChartEditor({ chartId, groups, onSave }: { chartId: string; groups: Ret
           <button type="button" onClick={() => setViewing(null)}>Back to current</button>{' '}
           <button type="button" onClick={() => {
             const old = viewing.chart;
+            setEditing(true);
             edit((c) => {
               c.options = old.options;
               c.frequencies = structuredClone(old.frequencies);
@@ -345,7 +373,7 @@ function ChartEditor({ chartId, groups, onSave }: { chartId: string; groups: Ret
             }}
           />
           <p className="muted small">
-            {readOnly ? 'Read-only revision.' : mode === 'select'
+            {viewing ? 'Read-only revision.' : readOnly ? 'Read-only. Choose Edit chart to change it.' : mode === 'select'
               ? 'Click a hand to select it and see its mix. Shift- or Ctrl-click, or drag, to select more. Then set the mix and apply it.'
               : 'Paint mode: click or drag across hands to apply the current mix.'}
           </p>
@@ -451,7 +479,7 @@ function ChartEditor({ chartId, groups, onSave }: { chartId: string; groups: Ret
 
           {isNew && <SpotForm spot={draft.spot} onChange={changeSpot} />}
 
-          <section className="panel">
+          {editing && <section className="panel">
             <h2>Save</h2>
             <label className="stacked">Chart name
               <input value={draft.name} disabled={readOnly} onChange={(e) => edit((c) => void (c.name = e.target.value))} />
@@ -474,7 +502,10 @@ function ChartEditor({ chartId, groups, onSave }: { chartId: string; groups: Ret
                 }}>Delete</button>
               )}
             </div>
-          </section>
+          </section>}
+          {!editing && !isNew && !viewing && <div className="row wrap">
+            <button type="button" onClick={() => navigate(`/charts/new?from=${draft.id}`)}>Duplicate</button>
+          </div>}
 
           {revisions.length > 0 && (
             <section className="panel">

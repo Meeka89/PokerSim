@@ -37,15 +37,24 @@ function texture(board: Card[]): string {
 /** Build hand likelihoods from public actions using the references that actually drove the opponent. */
 function modeledRange(hand: HandRecord, before: Replay, seat: number, hero: [Card, Card], board: Card[], references: DecisionReferences) {
   const origin = hand.origin.kind === 'simulated' ? hand.origin : null;
-  const opponent = origin?.opponents.find((entry) => entry.seat === seat);
-  const profile = opponent && references.profiles?.[opponent.type];
-  if (!origin || !profile || profile.revision !== opponent?.profileRevision) return null;
-  if (origin.start.kind === 'hand' && hand.actions.length < origin.start.sourceActionIndex) return null;
+  let profile: ProfileRevision | undefined;
+  if (origin) {
+    const opponent = origin.opponents.find((entry) => entry.seat === seat);
+    profile = opponent && references.profiles?.[opponent.type];
+    if (!opponent || !profile || profile.revision !== opponent.profileRevision) return null;
+    if (origin.start.kind === 'hand' && hand.actions.length < origin.start.sourceActionIndex) return null;
+  } else {
+    // A logged hand: the real opponent is modeled by the type assigned to the seat, under the profile revision supplied.
+    const type = hand.seats.find((entry) => entry.seat === seat)?.type;
+    profile = type && references.profiles?.[type];
+    if (!profile) return null;
+  }
   const actions = before.actions.filter((row) => row.status === 'ok' && row.action.seat === seat);
   const weights: ((cards: [Card, Card]) => number)[] = [];
   const chartLabels = new Set<string>();
+  let sized = false;
   for (const row of actions) {
-    const snapshot = origin.opponentChartActions?.find((entry) => entry.actionIndex === row.index);
+    const snapshot = origin?.opponentChartActions?.find((entry) => entry.actionIndex === row.index);
     if (snapshot) {
       const chart = (references.opponentCharts ?? references.charts).find(({ chart, revision }) =>
         chart.id === snapshot.chartId && revision === snapshot.chartRevision)?.chart;
@@ -66,9 +75,10 @@ function modeledRange(hand: HandRecord, before: Replay, seat: number, hero: [Car
     // Weight by the chance of this exact action and amount: a profile that sizes bets by strength reveals that strength.
     // Actions copied from a logged hand were sized by a real player, and profile preflop sizes never depend on the hole
     // cards, so in those cases only the action type carries range information.
-    const logged = (origin.start.kind === 'hand' && row.index < origin.start.sourceActionIndex) || row.street === 'preflop';
+    const logged = !origin || (origin.start.kind === 'hand' && row.index < origin.start.sourceActionIndex) || row.street === 'preflop';
     // Compare the final amount after the rules engine capped it at the stack.
     const observed = row.action.type === 'bet' || row.action.type === 'raise' ? { ...row.action, to: row.to } : row.action;
+    if (!logged && (observed.type === 'bet' || observed.type === 'raise')) sized = true;
     weights.push((cards) => {
       const choices = profileActionFrequencies(profile.profile, { ...view, holeCards: cards });
       return (logged ? choices.filter(({ action }) => action.type === row.action.type).reduce((sum, { frequency }) => sum + frequency, 0)
@@ -89,8 +99,9 @@ function modeledRange(hand: HandRecord, before: Replay, seat: number, hero: [Car
       if (weight > 0) combos.push({ cards, weight });
     }
   }
-  return combos.length ? { combos, profile, chartLabels: [...chartLabels], unexplained: undefined }
-    : { unexplained: `No hand in the ${profile.profile.name} model (revision ${profile.revision}) takes the opponent’s recorded actions at these sizes, so no equity estimate is available.` };
+  const assumed = profile;
+  return combos.length ? { combos, profile: assumed, chartLabels: [...chartLabels], logged: !origin, sized, unexplained: undefined }
+    : { unexplained: `No hand in the ${assumed.profile.name} model (revision ${assumed.revision}) takes the opponent’s recorded actions${origin ? ' at these sizes' : ''}, so no equity estimate is available.` };
 }
 
 type ModeledRange = Extract<NonNullable<ReturnType<typeof modeledRange>>, { combos: unknown }>;
@@ -115,6 +126,11 @@ function showdownProbabilities(hero: [Card, Card], board: Card[], range: Modeled
 
 interface CallEstimate {
   odds: number; ev: number; probabilities: ShowdownProbabilities; combos: number; chartLabels: string[]; source: string;
+  /** A logged opponent: modeled by the seat's assigned type, with the recorded action types but not their sizes. */
+  logged: boolean;
+  /** Whether any of the opponent's bet or raise sizes narrowed the range (only sizes the model itself chose do). */
+  sized: boolean;
+  model: string;
 }
 
 function closingCallEquity(
@@ -129,8 +145,9 @@ function closingCallEquity(
   const tieAward = splitPot(pot, [hand.heroSeat, opponent], hand.buttonSeat, hand.settings.tableSize)[hand.heroSeat];
   const odds = win + tie / 2;
   const ev = win * pot + tie * tieAward - before.next!.toCall;
-  return { odds, ev, probabilities, combos: range.combos.length, chartLabels: range.chartLabels,
-    source: `${range.profile.profile.name} opponent model · revision ${range.profile.revision}` };
+  return { odds, ev, probabilities, combos: range.combos.length, chartLabels: range.chartLabels, logged: range.logged, sized: range.sized, model: range.profile.profile.name,
+    source: range.logged ? `Assumed ${range.profile.profile.name} opponent model (the seat's type) · revision ${range.profile.revision}`
+      : `${range.profile.profile.name} opponent model · revision ${range.profile.revision}` };
 }
 
 function headsUpCall(hand: HandRecord, before: Replay, hero: [Card, Card], board: Card[]): HeadsUpCall | null {
@@ -226,7 +243,9 @@ export function reviewPostflop(
           facts.push(chipEvFact(hand, estimate.ev));
           if (estimate.chartLabels.length) facts.push({ label: 'Opponent charts', value: estimate.chartLabels.join(' · ') });
           reference = estimate.source;
-          explanation = `The call closes the betting. The estimate enumerates every remaining runout against ${estimate.combos} unblocked combos weighted by the likelihood of the opponent’s prior actions, including each bet size, under the saved assumptions. Chip EV is shown in BB.`;
+          explanation = estimate.logged
+            ? `The call closes the betting. The estimate enumerates every remaining runout against ${estimate.combos} unblocked combos weighted by how likely the ${estimate.model} model is to take each recorded action. A real player chose these sizes, so only the action types narrow the range. The opponent's type is an assumption you set on the seat; change it to see whether the verdict holds. Chip EV is shown in BB.`
+            : `The call closes the betting. The estimate enumerates every remaining runout against ${estimate.combos} unblocked combos weighted by the likelihood of the opponent’s prior actions${estimate.sized ? ', including each bet size,' : ''} under the saved assumptions.${estimate.sized ? '' : ' The opponent’s bets were copied from a logged hand or made preflop, so only the action types narrow the range.'} Chip EV is shown in BB.`;
         }
         if (references.tournamentIcm && isClosingAllIn(call) && (action.type === 'call' || action.type === 'fold')) {
           facts.push(...tournamentIcmFacts(hand, hero, board, call, estimate?.probabilities, references.tournamentIcm,

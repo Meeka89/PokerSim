@@ -54,6 +54,24 @@ export function createApp(store: Store, distDir = join(root, 'dist')) {
         if (resource === 'health') return send(res, 200, { ok: true, schemaVersion: store.schemaVersion(), dataFile });
         if (resource === 'hands' && !id && method === 'GET') return send(res, 200, store.listHands());
         if (resource === 'hands' && id && sub === 'revisions' && method === 'GET') return send(res, 200, store.handRevisions(id));
+        if (resource === 'hands' && id && sub === 'reconsiderations' && !subId && method === 'GET') {
+          return store.getHand(id) ? send(res, 200, store.listReconsiderations(id)) : send(res, 404, { error: 'Hand not found' });
+        }
+        if (resource === 'hands' && id && sub === 'reconsiderations' && subId && method === 'PUT') {
+          const body = (await readJson(req)) as { revision?: unknown; actionIndex?: unknown; action?: unknown } | null;
+          if (!/^[a-f0-9-]{36}$/i.test(subId) || typeof body?.revision !== 'number' || !Number.isSafeInteger(body.revision) ||
+              typeof body.actionIndex !== 'number' || !Number.isSafeInteger(body.actionIndex) || !isHandAction(body.action)) {
+            return send(res, 400, { error: 'Provide the hand revision, the decision and a valid action.' });
+          }
+          return send(res, 200, store.saveReconsideration(subId, id, { revision: body.revision, actionIndex: body.actionIndex, action: body.action }));
+        }
+        if (resource === 'study-pins' && !id && method === 'GET') return send(res, 200, store.listStudyPins());
+        if (resource === 'study-pins' && id && method === 'PUT') {
+          const body = (await readJson(req)) as { pinned?: unknown } | null;
+          if (typeof body?.pinned !== 'boolean') return send(res, 400, { error: 'Set pinned to true or false' });
+          if (body.pinned && !store.getChart(id)) return send(res, 404, { error: 'Chart not found' });
+          return send(res, 200, store.setStudyPin(id, body.pinned));
+        }
         if (resource === 'hands' && id && sub === 'decision-review' && method === 'GET') {
           const found = store.handDecisionReviews(id);
           return found ? send(res, 200, found) : send(res, 404, { error: 'Hand not found' });

@@ -3,7 +3,7 @@ import { boardCardsForStreet } from '../engine/cards.ts';
 import { BUILT_IN_PRESETS, CASH_STAKES, TOURNAMENT_BUY_INS, newHand, resizeTable } from '../engine/hand.ts';
 import { bbNumber, cashSmallBlindUnits, formatBB, formatDollars, parseBigBlinds, parseDollars, stakesLabel, stakesText } from '../engine/money.ts';
 import { checkAction, describeAction, replayHand, type ActionResult, type LegalOptions, type Replay } from '../engine/replay.ts';
-import { OPPONENT_TYPES, TOURNAMENT_FORMAT_LABELS, type ActionType, type AnteType, type CashStakes, type GameSettings, type HandAction, type HandRecord, type MaybeCard, type OpponentType, type Preset, type TournamentFormat, type Units } from '../engine/types.ts';
+import { OPPONENT_TYPES, TOURNAMENT_FORMAT_LABELS, type ActionType, type AnteType, type CashStakes, type GameSettings, type HandAction, type HandRecord, type LoggedSelection, type MaybeCard, type OpponentType, type Preset, type TournamentFormat, type Units } from '../engine/types.ts';
 import { OPPONENT_LABEL } from '../engine/sim.ts';
 import { api } from './api.ts';
 import { CardSlot } from './components/CardPicker.tsx';
@@ -101,6 +101,16 @@ function SetupPanel({ hand, update, rep, presets, blocked }: {
           Played on
           <input type="date" value={hand.playedAt ?? ''} onChange={(e) => update((h) => void (h.playedAt = e.target.value || null))} />
         </label>
+        {hand.origin.kind === 'real' && (
+          <label title="A hand picked for review stays out of leak trends and session stats, because a sample of chosen hands (usually losses) overstates mistakes.">
+            Why logged
+            <select aria-label="Why this hand was logged" value={hand.origin.selection ?? 'picked'}
+              onChange={(e) => update((h) => void (h.origin = { kind: 'real', selection: e.target.value as LoggedSelection }))}>
+              <option value="picked">Picked for review</option>
+              <option value="session">Part of a full session</option>
+            </select>
+          </label>
+        )}
         <label>
           Game type
           <select value={game.type} onChange={(e) => setGameType(e.target.value as 'cash' | 'tournament')}>

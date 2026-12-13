@@ -14,7 +14,7 @@ import { positionNames } from './positions.ts';
 import { cardsToClass, classCombos, ALL_CLASSES, type HandClass } from './range.ts';
 import { checkAction, largestOtherCommitment, legalOptions, potTotal, replayHand, type LegalOptions, type Replay, type TableState } from './replay.ts';
 import { CLASSIC_OPPONENT_TYPES, OPPONENT_TYPES, type Card, type GameSettings, type HandAction, type HandRecord, type MaybeCard, type OpponentTraits, type OpponentType,
-  type RandomOpponentChoice, type TournamentPressure, type SeatSetup, type SimulationStart, type Street, type Units } from './types.ts';
+  type PracticeOpponentCards, type RandomOpponentChoice, type TournamentPressure, type SeatSetup, type SimulationStart, type Street, type Units } from './types.ts';
 
 export interface SimConfig {
   id: string;
@@ -129,8 +129,9 @@ export function opponentView(hand: HandRecord, rep: Replay, seat: number): Oppon
 
 /**
  * Picks an opponent's hidden cards from the hands its type would have played
- * the way it did preflop. Falls back to any two cards (with a note) when the
- * recorded actions fall outside the type's ranges.
+ * the way it did preflop and, for contextual profiles, the action types it took
+ * on later streets (a real player's sizes are not modeled). Falls back to any
+ * two cards (with a note) when the recorded actions fall outside the type's ranges.
  */
 function sampleConsistentHand(seat: number, config: SimConfig, hand: HandRecord, priorReplay: Replay, deck: Card[], random: () => number, notes: string[]): [Card, Card] {
   const profile = config.profiles[config.types[String(seat)]].profile;
@@ -166,16 +167,31 @@ function sampleConsistentHand(seat: number, config: SimConfig, hand: HandRecord,
       return Number(r.action.type === 'check' ? want !== 'raise' : want === (r.action.type === 'bet' ? 'raise' : r.action.type));
     };
   });
+  // Later streets: how likely the profile is to take each recorded action type with these exact cards on that board.
+  const boardHand = { ...hand, board: config.knownBoard };
+  const postflop = profile.policyVersion === undefined ? [] : priorReplay.actions.filter((r) =>
+    r.status === 'ok' && r.street && r.street !== 'preflop' && r.action.seat === seat && r.before && r.legal &&
+    config.knownBoard.slice(0, boardCardsForStreet(r.street)).every((card) => card !== null));
+  const comboWeights = postflop.map((r) => {
+    const history = viewHistory({ positions: priorReplay.positions, actions: priorReplay.actions.slice(0, r.index) });
+    const view = publicDecisionView(boardHand as HandRecord, r.before!, seat, r.legal!, history);
+    return (cards: [Card, Card]) => profileActionFrequencies(profile, { ...view, holeCards: cards })
+      .filter(({ action }) => action.type === r.action.type).reduce((sum, { frequency }) => sum + frequency, 0) / 100;
+  });
   const combos = ALL_CLASSES.flatMap((c) => {
     const weight = weights.reduce((p, frequency) => p * frequency(c), 1);
-    return weight > 0 ? combosOf(c).map((cards) => ({ cards, weight })) : [];
+    if (weight <= 0) return [];
+    return combosOf(c).map((cards) => ({ cards, weight: comboWeights.reduce((p, frequency) => p * frequency(cards), weight) }))
+      .filter((combo) => combo.weight > 0);
   });
   if (!combos.length) {
     notes.push(`${priorReplay.positions[seat]}'s unknown cards were dealt at random because no available hand fits the preflop ranges.`);
     const fallback = ALL_CLASSES.flatMap(combosOf);
     return fallback[Math.floor(random() * fallback.length)];
   }
-  if (weights.length) notes.push(`${priorReplay.positions[seat]}'s unknown cards were dealt using the recorded preflop actions and ${[...references].join(', ')}.`);
+  if (comboWeights.length) {
+    notes.push(`${priorReplay.positions[seat]}'s unknown cards were dealt using the recorded actions and ${[...references].join(', ')}. Later streets narrow the range by action type only.`);
+  } else if (weights.length) notes.push(`${priorReplay.positions[seat]}'s unknown cards were dealt using the recorded preflop actions and ${[...references].join(', ')}.`);
   let pick = random() * combos.reduce((total, { weight }) => total + weight, 0);
   for (const combo of combos) {
     pick -= combo.weight;
@@ -429,7 +445,7 @@ export function chartSpotConfig(c: Common & { spot: ChartSpot; chartId: string; 
  * fixed, as do the hero's cards, known opponent cards, and board cards already
  * dealt. Unknown cards and the rest of the board are dealt again.
  */
-export function handDecisionConfig(c: Common & { source: HandRecord; actionIndex: number }): { config: SimConfig; notes: string[] } {
+export function handDecisionConfig(c: Common & { source: HandRecord; actionIndex: number; opponentCards?: PracticeOpponentCards }): { config: SimConfig; notes: string[] } {
   const src = c.source;
   const rep = replayHand(src);
   const before = rep.actions[c.actionIndex]?.before ?? (c.actionIndex === src.actions.length ? rep.final : null);
@@ -442,8 +458,13 @@ export function handDecisionConfig(c: Common & { source: HandRecord; actionIndex
     notes.push(`Seat ${s.seat}'s stack was not recorded, so it plays with ${fallback / src.settings.blinds.bb} BB.`);
     return { ...s, stack: fallback };
   });
-  const knownHole = src.holeCards;
-  if (!knownHole[String(src.heroSeat)]?.every((card) => card !== null)) notes.push("Any unrecorded hero cards were dealt at random.");
+  const opponentCards = c.opponentCards ?? 'sampled';
+  const heroCards = src.holeCards[String(src.heroSeat)];
+  const knownHole = opponentCards === 'shown' ? src.holeCards : heroCards ? { [String(src.heroSeat)]: heroCards } : {};
+  if (!heroCards?.every((card) => card !== null)) notes.push("Any unrecorded hero cards were dealt at random.");
+  if (opponentCards === 'sampled' && Object.entries(src.holeCards).some(([seat, cards]) => Number(seat) !== src.heroSeat && cards.some((card) => card !== null))) {
+    notes.push("The opponents' recorded cards were set aside. Each opponent's cards were drawn again from its assumed range.");
+  }
   const dealt = boardCardsForStreet(before.phase);
   const knownBoard = Array.from({ length: dealt }, (_, index) => src.board[index] ?? null);
   if (knownBoard.includes(null)) notes.push('Board cards that were not recorded were dealt at random.');
@@ -453,7 +474,7 @@ export function handDecisionConfig(c: Common & { source: HandRecord; actionIndex
     config: {
       id: c.id, label: `Practice: ${src.label || 'logged hand'}`, settings: src.settings, buttonSeat: src.buttonSeat, heroSeat: src.heroSeat, seats,
       vacantPositions: src.vacantPositions,
-      start: { kind: 'hand', sourceHandId: src.id, sourceActionIndex: c.actionIndex }, prior: src.actions.slice(0, c.actionIndex),
+      start: { kind: 'hand', sourceHandId: src.id, sourceActionIndex: c.actionIndex, opponentCards }, prior: src.actions.slice(0, c.actionIndex),
       knownHole, knownBoard, types, profiles: c.profiles, seed: c.seed,
     },
   };

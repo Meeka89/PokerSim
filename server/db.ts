@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { migrateHand, migrateSettings } from '../src/engine/hand.ts';
 import { stakesLabel } from '../src/engine/money.ts';
 import { replayHand } from '../src/engine/replay.ts';
-import type { GameSettings, HandAction, HandRecord, Preset } from '../src/engine/types.ts';
+import type { GameSettings, HandAction, HandRecord, Preset, Reconsideration } from '../src/engine/types.ts';
 import { cardLabel } from '../src/engine/cards.ts';
 import { gradeAction, makeOption, optionKey, referenceTableSizes, type Chart, type ChartRevision } from '../src/engine/charts.ts';
 import { preflopDecisions, type PreflopDecision } from '../src/engine/decisions.ts';
@@ -30,7 +30,8 @@ import { sevenMaxDeepTournamentCharts } from '../src/engine/sevenMaxDeepTourname
 import { multiwayCharts, sixMaxBlindLimpCharts } from '../src/engine/multiwayCharts.ts';
 import { SEVEN_MAX_35_CALL_RANGES } from '../src/engine/sevenMax35TournamentCalls.ts';
 import { reviewIcmSpot, type IcmAttempt, type IcmChoice, type IcmPracticeInput } from '../src/engine/icmPractice.ts';
-import { legacyChartReference, regradeSizingDepartures, reviewsForReplay } from '../src/engine/practiceReview.ts';
+import { legacyChartReference, reconsiderDecision, regradeSizingDepartures, reviewsForReplay } from '../src/engine/practiceReview.ts';
+import type { DecisionReferences } from '../src/engine/postflopReview.ts';
 import { randomSeed } from '../src/engine/drill.ts';
 import {
   actInTournament, dealTournamentHand, enterTournamentLate, newTournament, playOutTournament, simulateRegistrationRounds, tournamentSummary, tournamentView,
@@ -363,6 +364,21 @@ const MIGRATIONS: Migration[] = [
         .run(row.id, revision, now, 'Policy 3: calls covering shoves on the chips at stake, sees locked boards, mixes bet sizes, weighs payout pressure, and gives tournament players their own traits', data);
     }
   },
+  // 26: second tries at a saved hand's decisions, and the charts pinned for flashcard study. Logged hands need no change:
+  // a hand without a selection was picked for review.
+  `CREATE TABLE IF NOT EXISTS reconsiderations (
+    id TEXT PRIMARY KEY,
+    hand_id TEXT NOT NULL,
+    hand_revision INTEGER NOT NULL,
+    action_index INTEGER NOT NULL,
+    saved_at TEXT NOT NULL,
+    data TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS reconsiderations_hand ON reconsiderations (hand_id, saved_at);
+  CREATE TABLE IF NOT EXISTS study_pins (
+    chart_id TEXT PRIMARY KEY,
+    pinned_at TEXT NOT NULL
+  );`,
 ];
 
 interface StoredAttempt {
@@ -397,6 +413,10 @@ export interface HandSummary {
   heroNet: number | null;
   bigBlind: number;
   tournamentId: string | null;
+  /** Logged hands: picked for review or part of a full session. */
+  selection: 'picked' | 'session' | null;
+  /** Saved second tries at this hand's decisions. */
+  reconsiderations: number;
 }
 
 export class Store {
@@ -588,7 +608,57 @@ export class Store {
     const rows = this.db
       .prepare('SELECT data, revision FROM hands WHERE deleted_at IS NULL ORDER BY COALESCE(played_at, created_at) DESC, updated_at DESC')
       .all() as { data: string; revision: number }[];
-    return rows.map((r) => summarize(migrateHand(JSON.parse(r.data)), r.revision));
+    const counts = new Map((this.db.prepare('SELECT hand_id, COUNT(*) AS n FROM reconsiderations GROUP BY hand_id').all() as
+      { hand_id: string; n: number }[]).map((row) => [row.hand_id, row.n]));
+    return rows.map((r) => {
+      const hand = migrateHand(JSON.parse(r.data));
+      return summarize(hand, r.revision, counts.get(hand.id) ?? 0);
+    });
+  }
+
+  /** Second tries at this hand's decisions, newest first. */
+  listReconsiderations(handId: string): Reconsideration[] {
+    const rows = this.db.prepare('SELECT data FROM reconsiderations WHERE hand_id = ? ORDER BY saved_at DESC, rowid DESC').all(handId) as { data: string }[];
+    return rows.map((row) => JSON.parse(row.data) as Reconsideration);
+  }
+
+  /**
+   * Grades a new choice at a saved decision of the current hand revision, next to the recorded one, and keeps both
+   * grades. Saving the same attempt again returns it; a different choice under the same id is a conflict.
+   */
+  saveReconsideration(id: string, handId: string, input: { revision: number; actionIndex: number; action: HandAction }): Reconsideration {
+    return this.transaction(() => {
+      const existing = this.db.prepare('SELECT data FROM reconsiderations WHERE id = ?').get(id) as { data: string } | undefined;
+      if (existing) {
+        const attempt = JSON.parse(existing.data) as Reconsideration;
+        if (attempt.handId !== handId || attempt.actionIndex !== input.actionIndex || !isDeepStrictEqual(attempt.action, input.action)) {
+          throw new ConflictError('This attempt was already saved with a different choice.');
+        }
+        return attempt;
+      }
+      const saved = this.getHand(handId);
+      if (!saved) throw new NotFoundError('Hand not found');
+      if (saved.revision !== input.revision) throw new ConflictError('The hand changed since it was opened. Reload it and choose again.');
+      const graded = reconsiderDecision(saved.hand, input.actionIndex, input.action, this.decisionReferences(saved.hand).references);
+      if ('error' in graded) throw new InvalidDrillError(graded.error);
+      const attempt: Reconsideration = {
+        id, handId, handRevision: saved.revision, actionIndex: input.actionIndex, savedAt: new Date().toISOString(), action: input.action, ...graded,
+      };
+      this.db.prepare('INSERT INTO reconsiderations (id, hand_id, hand_revision, action_index, saved_at, data) VALUES (?,?,?,?,?,?)')
+        .run(id, handId, saved.revision, input.actionIndex, attempt.savedAt, JSON.stringify(attempt));
+      return attempt;
+    });
+  }
+
+  /** Charts pinned for flashcard study, oldest pin first. */
+  listStudyPins(): string[] {
+    return (this.db.prepare('SELECT chart_id FROM study_pins ORDER BY pinned_at, chart_id').all() as { chart_id: string }[]).map((row) => row.chart_id);
+  }
+
+  setStudyPin(chartId: string, pinned: boolean): string[] {
+    if (pinned) this.db.prepare('INSERT OR IGNORE INTO study_pins (chart_id, pinned_at) VALUES (?, ?)').run(chartId, new Date().toISOString());
+    else this.db.prepare('DELETE FROM study_pins WHERE chart_id = ?').run(chartId);
+    return this.listStudyPins();
   }
 
   getHand(id: string): { hand: HandRecord; revision: number } | null {
@@ -598,12 +668,15 @@ export class Store {
     return row ? { hand: migrateHand(JSON.parse(row.data)), revision: row.revision } : null;
   }
 
-  handDecisionReviews(id: string) {
-    const saved = this.getHand(id);
-    if (!saved) return null;
-    const { hand, revision } = saved;
+  /**
+   * The references a hand's decisions are graded against: the chart library, and the opponent profiles that played a
+   * simulated hand. A logged hand's opponents are modeled by the current revision of each seat's assigned type.
+   */
+  private decisionReferences(hand: HandRecord): { references: DecisionReferences; legacyCharts: ChartRevision[] } {
     const origin = hand.origin.kind === 'simulated' ? hand.origin : null;
-    const profiles = Object.fromEntries((origin?.opponents ?? []).flatMap(({ type, profileRevision }) => {
+    const seatTypes = origin ? origin.opponents.map(({ type, profileRevision }) => ({ type, profileRevision }))
+      : hand.seats.filter((seat) => seat.seat !== hand.heroSeat).map(({ type }) => ({ type, profileRevision: undefined }));
+    const profiles = Object.fromEntries(seatTypes.flatMap(({ type, profileRevision }) => {
       const profile = this.getProfile(type, profileRevision);
       return profile ? [[type, profile]] : [];
     }));
@@ -626,7 +699,15 @@ export class Store {
       const chart = review.chart && this.getChart(review.chart.id, review.chart.revision);
       return chart ? [chart] : [];
     });
-    return { revision, reviews: reviewsForReplay(hand, { charts: this.listCharts(), profiles, opponentCharts, startingChart, gradedCharts }, legacyCharts) };
+    return { references: { charts: this.listCharts(), profiles, opponentCharts, startingChart, gradedCharts }, legacyCharts };
+  }
+
+  handDecisionReviews(id: string) {
+    const saved = this.getHand(id);
+    if (!saved) return null;
+    const { hand, revision } = saved;
+    const { references, legacyCharts } = this.decisionReferences(hand);
+    return { revision, reviews: reviewsForReplay(hand, references, legacyCharts) };
   }
 
   /** Inserts or updates a hand and appends a revision. */
@@ -989,7 +1070,7 @@ export class Store {
   }
 }
 
-export function summarize(hand: HandRecord, revision: number): HandSummary {
+export function summarize(hand: HandRecord, revision: number, reconsiderations = 0): HandSummary {
   const rep = replayHand(hand);
   const cards = hand.holeCards[String(hand.heroSeat)];
   return {
@@ -1012,6 +1093,8 @@ export function summarize(hand: HandRecord, revision: number): HandSummary {
     heroNet: rep.outcome?.net?.[hand.heroSeat] ?? null,
     bigBlind: hand.settings.blinds.bb,
     tournamentId: hand.origin.kind === 'simulated' && hand.origin.start.kind === 'tournament' ? hand.origin.start.tournamentId : null,
+    selection: hand.origin.kind === 'real' ? hand.origin.selection ?? 'picked' : null,
+    reconsiderations,
   };
 }
 

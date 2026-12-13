@@ -1,4 +1,4 @@
-import type { HandAction, HandRecord, PracticeDecisionReview, Preset } from '../engine/types.ts';
+import type { HandAction, HandRecord, PracticeDecisionReview, Preset, Reconsideration } from '../engine/types.ts';
 import type { Chart, ChartRevision } from '../engine/charts.ts';
 import type { DrillAttempt, DrillProgress, DrillResult, DrillResultInput } from '../engine/attempts.ts';
 import type { ObservedHand } from '../engine/observed.ts';
@@ -31,6 +31,10 @@ export interface HandSummary {
   heroNet: number | null;
   bigBlind: number;
   tournamentId: string | null;
+  /** Logged hands: picked for review or part of a full session. */
+  selection: 'picked' | 'session' | null;
+  /** Saved second tries at this hand's decisions. */
+  reconsiderations: number;
 }
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -51,6 +55,11 @@ export const api = {
     'GET', `/api/hands/${encodeURIComponent(id)}/decision-review`),
   saveHand: (hand: HandRecord) => request<{ hand: HandRecord; revision: number }>('PUT', `/api/hands/${encodeURIComponent(hand.id)}`, hand),
   deleteHand: (id: string) => request<{ ok: true }>('DELETE', `/api/hands/${encodeURIComponent(id)}`),
+  listReconsiderations: (handId: string) => request<Reconsideration[]>('GET', `/api/hands/${encodeURIComponent(handId)}/reconsiderations`),
+  saveReconsideration: (handId: string, id: string, input: { revision: number; actionIndex: number; action: HandAction }) =>
+    request<Reconsideration>('PUT', `/api/hands/${encodeURIComponent(handId)}/reconsiderations/${encodeURIComponent(id)}`, input),
+  listStudyPins: () => request<string[]>('GET', '/api/study-pins'),
+  setStudyPin: (chartId: string, pinned: boolean) => request<string[]>('PUT', `/api/study-pins/${encodeURIComponent(chartId)}`, { pinned }),
   listTournaments: () => request<TournamentSummary[]>('GET', '/api/tournaments'),
   getTournamentBankroll: () => request<TournamentBankrollSettings>('GET', '/api/tournament-bankroll'),
   tournamentStats: () => request<EventStats[]>('GET', '/api/tournament-stats'),

@@ -393,6 +393,19 @@ function supportedBlinds(q: SpotQuery): boolean {
   return q.blinds.sb === defaults.sb && q.blinds.anteType === defaults.anteType && q.blinds.ante === defaults.ante;
 }
 
+export type MatchCloseness = 'exact' | 'close' | 'approximate';
+
+/**
+ * How well a matched chart's depth fits the actual effective stack. The matcher takes the closest chart however far
+ * away it is, so a gap of more than 2 BB and more than 20% of the actual depth is flagged as a large approximation.
+ * A different reference table size is never exact.
+ */
+export function matchCloseness(actualDepth: Units, chartDepth: Units, sameTableSize = true): MatchCloseness {
+  const gap = Math.abs(actualDepth - chartDepth);
+  if (gap === 0 && sameTableSize) return 'exact';
+  return gap <= Math.max(2 * UNITS_PER_BB, 0.2 * actualDepth) ? 'close' : 'approximate';
+}
+
 /** Closest compatible reference by absolute distance in BB. */
 export function matchChart(charts: Chart[], q: SpotQuery, applicable: (chart: Chart, depthDifference: Units) => boolean = () => true): ChartMatch | null {
   if (q.depth === null || !Number.isFinite(q.depth) || q.depth <= 0 || !supportedBlinds(q)) return null;
