@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { migrateHand, migrateSettings } from './hand.ts';
+import { BUILT_IN_PRESETS, migrateHand, migrateSettings } from './hand.ts';
 import { replayHand } from './replay.ts';
 
 /** A hand as format 1 stored it: cents for cash, chips for tournaments. */
@@ -48,5 +48,17 @@ describe('format 1 → 3 migration', () => {
     expect(migrateHand(h)).toBe(h);
     expect(migrateSettings(v1Cash.settings).blinds.sb).toBe(40);
     expect(migrateSettings(h.settings)).toBe(h.settings);
+  });
+});
+
+describe('the played date of a new hand', () => {
+  it('uses the local calendar day, not the UTC date', async () => {
+    const { localDate, newHand: make } = await import('./hand.ts');
+    // 9 pm on Dec 12 in Chicago is 03:00 UTC on Dec 13.
+    const evening = new Date(2026, 11, 12, 21, 0);
+    expect(localDate(evening)).toBe('2026-12-12');
+    const hand = make(BUILT_IN_PRESETS[0].settings, 'evening', evening.toISOString());
+    expect(hand.playedAt).toBe('2026-12-12');
+    expect(hand.createdAt).toBe(evening.toISOString());
   });
 });

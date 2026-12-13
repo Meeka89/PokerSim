@@ -8,6 +8,8 @@ export interface RegistrationConfig {
   lateLevels: number;
   buyIn: number;
   fee: number;
+  /** Guaranteed prize pool in cents; the pool never falls below it. */
+  guarantee?: number;
 }
 
 export type RegistrationPhase = 'regular' | 'late' | 'closed';
@@ -70,8 +72,9 @@ export function registrationSnapshot(state: TournamentRegistration) {
   const regular = openingEntries + Number(state.heroEntry?.phase === 'regular');
   const late = lateEntries + (state.acceptedThisLevel ?? 0) + Number(state.heroEntry?.phase === 'late');
   const entries = regular + late;
-  const { buyIn, fee } = state.config;
-  return { phase, level: phase === 'regular' ? null : elapsedLevels + 1, regular, late, entries, prizePool: entries * (buyIn - fee) };
+  const { buyIn, fee, guarantee } = state.config;
+  return { phase, level: phase === 'regular' ? null : elapsedLevels + 1, regular, late, entries,
+    prizePool: Math.max(guarantee ?? 0, entries * (buyIn - fee)) };
 }
 
 export function advanceRegistration(state: TournamentRegistration): TournamentRegistration {

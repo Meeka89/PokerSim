@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
-import { MAX_OTHERS, SCENARIOS, countsPlayers, isAllIn, isLimpLine, isMultiwayLine, matchChart, multiwayText, referenceTableSizes, scenarioLabel, spotLabel, uncoveredReason, validateSpot, type ChartRevision, type ChartSpot, type Scenario, type SpotQuery } from '../engine/charts.ts';
+import { MAX_OTHERS, SCENARIOS, countsPlayers, coveringRaise, isAllIn, isLimpLine, isMultiwayLine, matchChart, multiwayText, referenceTableSizes, scenarioLabel, spotLabel, uncoveredReason, validateSpot, type ChartRevision, type ChartSpot, type Scenario, type SpotQuery } from '../engine/charts.ts';
 import { PREFLOP_STUDY_SOURCES } from '../engine/lowStakesCharts.ts';
 import { HEADS_UP_STUDY_SOURCES } from '../engine/headsUpCharts.ts';
 import { HEADS_UP_TOURNAMENT_SOURCES } from '../engine/headsUpTournamentCharts.ts';
@@ -79,9 +79,20 @@ export function ChartsPage({ browser, setBrowser }: { browser: ChartBrowserState
     ...(countsPlayers(q.scenario) ? { others: Number(q.others) } : {}),
   };
   const sizeFaced = query.threeBetTo ?? query.openTo;
+  let coveredShove: { faced: number; chart: number } | null = null;
   if (sizeFaced !== null && query.depth !== null) {
-    const ante = query.gameType === 'tournament' && query.villainPosition === 'BB' ? UNITS_PER_BB : 0;
-    query.allInFaced = multiway ? sizeFaced >= query.depth : sizeFaced === query.depth - ante;
+    const anteFor = (position: string | null) => query.gameType === 'tournament' && position === 'BB' ? UNITS_PER_BB : 0;
+    if (multiway) query.allInFaced = sizeFaced >= query.depth;
+    else {
+      // The same rule as reviews and simulated players: a raise the hero cannot fully match is the effective-stack shove.
+      const covering = coveringRaise(sizeFaced, query.depth, query.depth - anteFor(query.heroPosition), anteFor(query.villainPosition));
+      query.allInFaced = covering.allIn;
+      if (covering.faced !== sizeFaced) {
+        coveredShove = { faced: sizeFaced, chart: covering.faced };
+        if (query.threeBetTo !== null) query.threeBetTo = covering.faced;
+        else query.openTo = covering.faced;
+      }
+    }
   }
   const match = charts ? matchChart(all, query) : null;
   const facesOpening = q.scenario === 'vs-open' || q.scenario === 'vs-limp';
@@ -182,6 +193,7 @@ export function ChartsPage({ browser, setBrowser }: { browser: ChartBrowserState
             <strong>{match.chart.name}</strong> — {spotLabel(match.chart.spot)}{' '}
             {match.chart.spot.tableSize !== query.tableSize && <span className="muted">{match.chart.spot.tableSize}-max reference for {query.tableSize} players.{' '}</span>}
             {match.depthDifference ? <span className="muted">Closest chart for {formatBB(query.depth!)} effective.</span> : null}{' '}
+            {coveredShove && <span className="muted">A {formatBB(coveredShove.faced)} raise covers {formatBB(query.depth!)} effective, so it uses the {formatBB(coveredShove.chart)} shove; the excess goes back to the raiser.{' '}</span>}
             <button type="button" className="primary" onClick={() => navigate(`/charts/${match.chart.id}`)}>Open chart</button>{' '}
             <button type="button" onClick={() => navigate(`/drill/${match.chart.id}`)}>Drill it</button>
           </div>

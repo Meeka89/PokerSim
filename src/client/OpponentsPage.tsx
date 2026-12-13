@@ -162,8 +162,10 @@ export function OpponentsPage() {
               <thead><tr><th>Hand strength</th><th>Bet when checked to</th><th>Continue vs a bet</th><th>Raise (of continues)</th></tr></thead>
               <tbody>{STRENGTHS.map(strengthRow)}</tbody>
             </table>
-            <p className="muted small">{shown?.policyVersion === 2
-              ? 'These baselines adjust for bet price, board texture, position, and the number of players in the pot.'
+            <p className="muted small">{shown?.policyVersion === 3
+              ? 'These baselines adjust for bet price, board texture, position, and the number of players in the pot. Bets mix several sizes for every hand strength, a hand that cannot lose on the river never folds, and the chips a short stack can actually contest decide its calls. In tournaments, payout pressure tightens calls against a covering stack, stacks of 10 BB or less shove, and each player has lasting traits (looser or tighter, more or less aggressive, more or less sticky).'
+              : shown?.policyVersion === 2
+              ? 'These baselines adjust for bet price, board texture, position, and the number of players in the pot. (Earlier policy 2 revision.)'
               : 'Strength measures what the opponent’s own cards add to the board.'}</p>
           </section>
         </div>

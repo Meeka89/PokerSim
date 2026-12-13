@@ -3,7 +3,7 @@ import type { DrillResultInput } from '../src/engine/attempts.ts';
 import { isCard } from '../src/engine/cards.ts';
 import { OPTION_KINDS, SCENARIOS, validateChart, type Chart, type OptionKind, type Scenario } from '../src/engine/charts.ts';
 import { profileProblems, type OpponentProfile } from '../src/engine/opponents.ts';
-import { OPPONENT_TYPES, UNITS_PER_BB, type GameSettings, type HandAction, type HandRecord, type OpponentType } from '../src/engine/types.ts';
+import { OPPONENT_TYPES, TOURNAMENT_FORMAT_LABELS, UNITS_PER_BB, type GameSettings, type HandAction, type HandRecord, type OpponentType } from '../src/engine/types.ts';
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -22,8 +22,9 @@ export function isSettings(value: unknown): value is GameSettings {
       !optionalInteger(value.defaultStack) || !integer(blinds.sb) || !validBigBlind ||
       !integer(blinds.ante) || typeof blinds.anteType !== 'string' || !['none', 'each', 'bb'].includes(blinds.anteType)) return false;
   if (game.type === 'cash') return object(game.stakes) && integer(game.stakes.sb) && integer(game.stakes.bb);
-  return game.type === 'tournament' && (game.chipAmounts === undefined || game.chipAmounts === true) && integer(game.buyIn) && typeof game.name === 'string' &&
-    (game.format === 'hyper' || game.format === 'other') && optionalInteger(game.level) && optionalInteger(game.playersRemaining);
+  return game.type === 'tournament' && (game.chipAmounts === undefined || game.chipAmounts === true) && optionalInteger(game.buyIn) && typeof game.name === 'string' &&
+    (game.format === null || (typeof game.format === 'string' && Object.hasOwn(TOURNAMENT_FORMAT_LABELS, game.format))) &&
+    optionalInteger(game.level) && optionalInteger(game.playersRemaining);
 }
 
 function isOrigin(origin: unknown): origin is HandRecord['origin'] {
@@ -40,8 +41,13 @@ function isOrigin(origin: unknown): origin is HandRecord['origin'] {
       (start.tableNumber === undefined || (integer(start.tableNumber) && Number(start.tableNumber) > 0))) ||
     (start.kind === 'chart' && typeof start.chartId === 'string' && integer(start.chartRevision)) ||
     (start.kind === 'hand' && typeof start.sourceHandId === 'string' && integer(start.sourceActionIndex));
-  return startOk && Array.isArray(origin.opponents) && origin.opponents.every((o) =>
-    object(o) && integer(o.seat) && OPPONENT_TYPES.includes(o.type as OpponentType) && integer(o.profileRevision));
+  const unit = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= -1 && value <= 1;
+  const traitsOk = (traits: unknown) => traits === undefined || (object(traits) && unit(traits.loose) && unit(traits.aggressive) && unit(traits.sticky));
+  const pressure = origin.pressure;
+  const pressureOk = pressure === undefined || (object(pressure) && integer(pressure.playersLeft) && Number(pressure.playersLeft) >= 1 &&
+    Array.isArray(pressure.payouts) && pressure.payouts.every(integer) && integer(pressure.averageStack) && integer(pressure.shortestStack));
+  return startOk && pressureOk && Array.isArray(origin.opponents) && origin.opponents.every((o) =>
+    object(o) && integer(o.seat) && OPPONENT_TYPES.includes(o.type as OpponentType) && integer(o.profileRevision) && traitsOk(o.traits));
 }
 
 const frequency = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
@@ -72,7 +78,8 @@ function validDecisionReviews(value: unknown, actions: unknown[], heroSeat: unkn
         review.actionIndex <= previousIndex || review.actionIndex >= actions.length) return false;
     previousIndex = review.actionIndex;
     const action = actions[review.actionIndex];
-    return object(action) && action.seat === heroSeat &&
+    // A recalculated review is display-only and must never be stored in place of, or beside, the saved grade.
+    return object(action) && action.seat === heroSeat && review.recalculated === undefined &&
       typeof review.street === 'string' && ['preflop', 'flop', 'turn', 'river'].includes(review.street) &&
       (review.kind === undefined || ['chart', 'uncovered', 'postflop'].includes(review.kind as string)) &&
       (review.departure === undefined || (review.street === 'preflop' && review.frequency === 0 &&

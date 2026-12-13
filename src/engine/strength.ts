@@ -3,6 +3,7 @@
  * classes (equity against a random hand) and a coarse postflop category from
  * an opponent's own cards and the visible board.
  */
+import { ALL_CARDS } from './cards.ts';
 import { evaluate, rankValue, straightHigh } from './evaluator.ts';
 import { PREFLOP_EQUITY_ORDER } from './preflopOrder.ts';
 import { comboCount, type HandClass } from './range.ts';
@@ -83,3 +84,57 @@ export function postflopStrength(hole: [Card, Card], board: Card[]): Strength {
   }
   return 'weak';
 }
+
+/* ---------------- Locked boards (opponent policy 3) ---------------- */
+
+
+/** Every two-card holding on a complete board, strongest first. Cached per board. */
+const holdingsByBoard = new Map<string, { score: number; cards: [Card, Card] }[]>();
+
+function holdingsOn(board: Card[]) {
+  const key = [...board].sort().join('');
+  let ranked = holdingsByBoard.get(key);
+  if (!ranked) {
+    const deck = ALL_CARDS.filter((card) => !board.includes(card));
+    ranked = [];
+    for (let i = 0; i < deck.length; i++) {
+      for (let j = i + 1; j < deck.length; j++) ranked.push({ score: evaluate([deck[i], deck[j], ...board]).score, cards: [deck[i], deck[j]] });
+    }
+    ranked.sort((a, b) => b.score - a.score);
+    if (holdingsByBoard.size >= 64) holdingsByBoard.delete(holdingsByBoard.keys().next().value!);
+    holdingsByBoard.set(key, ranked);
+  }
+  return ranked;
+}
+
+/**
+ * On a complete board: 'nuts' when no two other cards can match these hole cards, 'split' when some can tie but none can
+ * win (for example a royal flush on the board), and null when a better hand is possible.
+ */
+export function riverLock(hole: [Card, Card], board: Card[]): 'nuts' | 'split' | null {
+  if (board.length !== 5) return null;
+  const mine = evaluate([...hole, ...board]).score;
+  for (const { score, cards } of holdingsOn(board)) {
+    if (cards.includes(hole[0]) || cards.includes(hole[1])) continue;
+    return mine > score ? 'nuts' : mine === score ? 'split' : null;
+  }
+  return 'nuts';
+}
+
+/**
+ * Strength as opponent policy 3 reads it. On the river, hole cards that do not improve the board's own five-card hand add
+ * nothing, even when they share ranks with it, and a board nobody can beat is recognized as a guaranteed split before
+ * any tendency applies. Made hands that improve the board keep their strength group (monsters already continue).
+ */
+export function postflopRead(hole: [Card, Card], board: Card[]): { strength: Strength; lock: 'split' | null } {
+  if (board.length < 5) return { strength: postflopStrength(hole, board), lock: null };
+  const own = evaluate(board);
+  if (own.score >= evaluate([...hole, ...board]).score) {
+    // Some holding always beats a board below a straight, so only stronger boards need the full scan.
+    // Playing the board can only tie the best other holding, never beat it.
+    return { strength: 'weak', lock: LOCKABLE.includes(own.category) && riverLock(hole, board) === 'split' ? 'split' : null };
+  }
+  return { strength: postflopStrength(hole, board), lock: null };
+}
+
+const LOCKABLE = ['straight', 'flush', 'full-house', 'quads', 'straight-flush'];

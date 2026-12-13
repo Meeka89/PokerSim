@@ -104,7 +104,7 @@ describe('Store', () => {
     // What the earlier release saved for the same decision.
     hand.decisionReviews = [{ ...graded, frequency: 0, departure: 'sizing', chosen: 'All-in (15 BB)', explanation: 'Sizing departure.' }];
     store.saveHand(hand);
-    store.db.exec('DELETE FROM schema_migrations WHERE version = 24');
+    store.db.exec('DELETE FROM schema_migrations WHERE version >= 24');
     store.close();
 
     store = new Store(file);
@@ -129,7 +129,7 @@ describe('Store', () => {
     store.close();
 
     store = new Store(file);
-    expect(store.schemaVersion()).toBe(24);
+    expect(store.schemaVersion()).toBe(25);
     const loaded = store.getHand('hand-1');
     expect(loaded?.revision).toBe(2);
     expect(loaded?.hand.actions).toEqual([{ seat: 3, type: 'fold' }, { seat: 4, type: 'raise', to: 300 }]);
@@ -156,8 +156,11 @@ describe('Store', () => {
     store.close();
     const reopened = new Store(file);
     try {
-      expect(reopened.getProfile('rookie')).toMatchObject({ revision: 2, profile: { policyVersion: 2, assumptions: { limpPct: 28 } } });
+      // Each upgrade adds a revision; the edited assumptions carry forward and every earlier revision keeps its policy.
+      expect(reopened.getProfile('rookie', 2)).toMatchObject({ profile: { policyVersion: 2, assumptions: { limpPct: 28 } } });
+      expect(reopened.getProfile('rookie')).toMatchObject({ revision: 3, profile: { policyVersion: 3, assumptions: { limpPct: 28 } } });
       expect(reopened.getProfile('rookie', 1)?.profile).toEqual(JSON.parse(data));
+      // A database seeded with the current policy needs no upgrade revision.
       expect(reopened.getProfile('regular')?.revision).toBe(1);
     } finally { reopened.close(); }
   });

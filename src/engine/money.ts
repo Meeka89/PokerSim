@@ -1,4 +1,4 @@
-import { UNITS_PER_BB, type CashStakes, type GameSettings, type Units } from './types.ts';
+import { TOURNAMENT_FORMAT_LABELS, UNITS_PER_BB, type CashStakes, type GameSettings, type Units } from './types.ts';
 
 /**
  * Parses a non-negative decimal string into an exact rational
@@ -67,7 +67,9 @@ export function cashSmallBlindUnits(stakes: CashStakes): Units | null {
 export function gameLabel(settings: GameSettings): string {
   const g = settings.game;
   if (g.type === 'cash') return `Cash ${stakesText(g.stakes)}`;
-  return `Tournament ${formatDollars(g.buyIn)}${g.format === 'hyper' ? ' hyper' : ''}${g.name ? ` · ${g.name}` : ''}`;
+  const buyIn = g.buyIn === null ? '(buy-in unknown)' : formatDollars(g.buyIn);
+  const format = g.format === null ? ' · format unknown' : g.format === 'other' ? '' : ` ${TOURNAMENT_FORMAT_LABELS[g.format].toLowerCase()}`;
+  return `Tournament ${buyIn}${format}${g.name ? ` · ${g.name}` : ''}`;
 }
 
 /** Blind structure in BB, e.g. "0.5/1 BB, BB ante 1 BB". */

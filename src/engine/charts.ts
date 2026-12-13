@@ -309,19 +309,44 @@ export function actionForChartOption(option: ChartOption, spot: ChartSpot, legal
   return { seat: legal.seat, type: option.kind, ...(to === null ? {} : { to }) };
 }
 
-export function rangeOptionForAction(chart: Chart, legal: LegalOptions, action: HandAction, bb?: Units, depthDifference?: Units): ChartOption | undefined {
+/**
+ * The chart's all-in option and its size at this decision when a raise goes past it. Null when the raise is no bigger
+ * than the chart's all-in or the chart has none.
+ */
+export function chartShoveBelow(chart: Chart, legal: LegalOptions, action: HandAction, bb?: Units, depthDifference?: Units) {
+  if (action.type !== 'raise' || action.to === undefined) return null;
+  for (const option of chart.options) {
+    if (!isAllIn(option, chart.spot)) continue;
+    const to = chartActionAmount(option, chart.spot, legal.maxTo, bb, depthDifference);
+    if (to !== null && action.to > to) return { option, to };
+  }
+  return null;
+}
+
+/**
+ * The chart option a recorded action takes. `callerCap` is the most any other live player could commit on this street
+ * (see largestOtherCommitment); null when a stack is unknown.
+ */
+export function rangeOptionForAction(chart: Chart, legal: LegalOptions, action: HandAction, bb: Units | undefined,
+  depthDifference: Units | undefined, callerCap: Units | null): ChartOption | undefined {
   const exact = chart.options.find((option) => {
     const actual = actionForChartOption(option, chart.spot, legal, bb, depthDifference);
     return actual.type === action.type && actual.to === action.to;
   });
-  if (exact || action.type !== 'raise' || action.to === undefined) return exact;
-  // The chart's all-in is sized to the effective stack. Raising more puts the same chips at risk against anyone who
-  // can call, so a bigger shove (or any raise past the effective stack) is the chart's all-in, not a sizing departure.
-  return chart.options.find((option) => {
-    if (!isAllIn(option, chart.spot)) return false;
-    const to = chartActionAmount(option, chart.spot, legal.maxTo, bb, depthDifference);
-    return to !== null && action.to! >= to;
-  });
+  if (exact) return exact;
+  // The chart's all-in is sized to the effective stack. A bigger raise risks the same chips only when no live player can
+  // call past the chart's all-in; otherwise the extra chips are exposed and the chart cannot grade them.
+  const over = chartShoveBelow(chart, legal, action, bb, depthDifference);
+  return over && callerCap !== null && callerCap <= over.to ? over.option : undefined;
+}
+
+/**
+ * A raise faced that the hero cannot fully match puts the hero all-in, so it is the chart's effective-stack shove: the
+ * chips past what the hero can contest go back to the raiser. `heroCapacity` is the hero's chips behind plus this
+ * street's commitment, and `villainAnte` is a dead ante the raiser posted. Sizes are in the same units as `depth`.
+ */
+export function coveringRaise(faced: Units, depth: Units, heroCapacity: Units, villainAnte: Units): { faced: Units; allIn: boolean } {
+  return faced >= heroCapacity ? { faced: Math.min(faced, depth - villainAnte), allIn: true } : { faced, allIn: false };
 }
 
 export interface ChartMatch {

@@ -5,19 +5,23 @@ const streets: Street[] = ['preflop', 'flop', 'turn', 'river'];
 const formatPercent = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const pct = (value: number) => value > 0 && value < 0.01 ? '<0.01%' : `${formatPercent.format(value)}%`;
 
-function Decision({ review }: { review: PracticeDecisionReview }) {
+function Decision({ review, recalculated = false }: { review: PracticeDecisionReview; recalculated?: boolean }) {
   const { frequency } = review;
   const sizing = practiceDeparture(review) === 'sizing';
   const status = review.kind === 'postflop' ? 'Evidence' : frequency === null ? 'Unrated' : frequency > 0 ? 'Supported' : sizing ? 'Sizing departure' : 'Action departure';
   const tone = review.kind === 'postflop' ? 'decision' : frequency === null || sizing ? 'warning' : frequency > 0 ? 'ok' : 'error';
   return (
     <div className={`alert ${tone}`}>
-      <strong>{review.chosen} · {status}{frequency === null ? '' : ` (${pct(frequency)})`}</strong>
+      <strong>{recalculated ? 'Recalculated: ' : ''}{review.chosen} · {status}{frequency === null ? '' : ` (${pct(frequency)})`}</strong>
       {review.alternatives.length > 0 && <div>{review.alternatives.map((option) => `${option.label} ${pct(option.frequency)}`).join(' · ')}</div>}
       <div className="small">{review.reference}. {review.explanation}</div>
       {!!review.facts?.length && <dl className="review-facts">
         {review.facts.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
       </dl>}
+      {review.recalculated && <>
+        <p className="small"><strong>Saved grade above.</strong> The grading rules have since been corrected, and this decision grades differently now with the same chart revision and opponent assumptions. Accuracy totals keep the saved grade.</p>
+        <Decision review={review.recalculated} recalculated />
+      </>}
     </div>
   );
 }

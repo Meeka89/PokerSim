@@ -34,11 +34,16 @@ export interface CashGameInfo {
   stakes: CashStakes;
 }
 
+export const TOURNAMENT_FORMAT_LABELS = {
+  hyper: 'Hyper', turbo: 'Turbo', regular: 'Regular', deepstack: 'Deepstack', other: 'Other',
+} as const;
+export type TournamentFormat = keyof typeof TOURNAMENT_FORMAT_LABELS;
+
 export interface TournamentInfo {
   type: 'tournament';
-  /** Buy-in in cents (e.g. 200 = $2). */
-  buyIn: number;
-  format: 'hyper' | 'other';
+  /** Buy-in in cents (e.g. 200 = $2), or null when unknown. */
+  buyIn: number | null;
+  format: TournamentFormat | null;
   /** Optional tournament name, e.g. "Daily Hyper $2". */
   name: string;
   /** Blind level number, if known. */
@@ -111,6 +116,11 @@ export interface PracticeDecisionReview {
   departure?: ChartDeparture;
   chart?: { id: string; revision: number };
   facts?: { label: string; value: string }[];
+  /**
+   * Display only, never saved: the same decision graded again with the current rules and the references that applied
+   * to it, when the verdict differs from the saved grade. Saved grades and accuracy totals keep the original.
+   */
+  recalculated?: PracticeDecisionReview;
 }
 
 export interface HandAction {
@@ -123,11 +133,33 @@ export interface HandAction {
   to?: Units;
 }
 
+/**
+ * A simulated player's own lasting tendencies on top of its type, each from -1 to 1: looser or tighter ranges, more or
+ * less betting and raising, and more or less willingness to keep calling. Read by opponent policy 3 and later.
+ */
+export interface OpponentTraits {
+  loose: number;
+  aggressive: number;
+  sticky: number;
+}
+
 /** The opponent profile revision a simulated seat played with. */
 export interface SimulatedOpponent {
   seat: number;
   type: OpponentType;
   profileRevision: number;
+  traits?: OpponentTraits;
+}
+
+/**
+ * Public tournament facts at the deal that simulated players weigh: players left, the prize for each place from first
+ * down to the last paid place, and the average and shortest stack in the whole field (chips).
+ */
+export interface TournamentPressure {
+  playersLeft: number;
+  payouts: number[];
+  averageStack: number;
+  shortestStack: number;
 }
 
 /** A reference actually used by a simulated opponent for a particular action. */
@@ -160,6 +192,8 @@ export type HandOrigin =
       seed: number;
       opponents: SimulatedOpponent[];
       opponentChartActions?: OpponentChartAction[];
+      /** Tournament hands: the payout and field facts the simulated players saw. */
+      pressure?: TournamentPressure;
       /** Index of the first decision offered to the hero, if the hand reached one. */
       firstHeroAction: number | null;
     };

@@ -40,7 +40,7 @@ import type { TournamentBankrollSettings } from '../src/engine/tournamentBankrol
 import { eventStats, type EventStats } from '../src/engine/tournamentStats.ts';
 import { exportTournamentHandsForReview } from '../src/engine/handExport.ts';
 import { reviewTournamentHands, type TournamentHandSelection, type TournamentReviewHand } from '../src/engine/tournamentReview.ts';
-import { defaultProfiles, STUDY_CHART_DEFAULTS, type OpponentProfile, type ProfileRevision } from '../src/engine/opponents.ts';
+import { CURRENT_POLICY, defaultProfiles, STUDY_CHART_DEFAULTS, type OpponentProfile, type ProfileRevision } from '../src/engine/opponents.ts';
 import { OPPONENT_LABEL } from '../src/engine/sim.ts';
 import { OPPONENT_TYPES, type OpponentType } from '../src/engine/types.ts';
 import type { DrillAttempt, DrillCount, DrillProgress, DrillResult, DrillResultInput } from '../src/engine/attempts.ts';
@@ -261,7 +261,8 @@ const MIGRATIONS: Migration[] = [
     const now = new Date().toISOString();
     for (const row of rows) {
       const profile = JSON.parse(row.data) as OpponentProfile;
-      if (profile.policyVersion === 2) continue;
+      // Profiles seeded with a later policy are already contextual.
+      if ((profile.policyVersion ?? 1) >= 2) continue;
       const data = JSON.stringify({ ...profile, policyVersion: 2, updatedAt: now });
       const revision = row.revision + 1;
       db.prepare('UPDATE opponent_profiles SET revision = ?, updated_at = ?, data = ? WHERE id = ?').run(revision, now, data, row.id);
@@ -345,6 +346,21 @@ const MIGRATIONS: Migration[] = [
       const data = JSON.stringify({ ...hand, decisionReviews: reviews });
       updateHand.run(data, row.id);
       updateRevision.run(data, row.id, row.revision);
+    }
+  },
+  // 25: opponent policy 3 as a new revision of every type, keeping its assumptions. Earlier revisions, and the events and
+  // hands pinned to them, keep the policy they were played with.
+  (db) => {
+    const rows = db.prepare('SELECT id, revision, data FROM opponent_profiles').all() as { id: string; revision: number; data: string }[];
+    const now = new Date().toISOString();
+    for (const row of rows) {
+      const profile = JSON.parse(row.data) as OpponentProfile;
+      if ((profile.policyVersion ?? 1) >= CURRENT_POLICY) continue;
+      const data = JSON.stringify({ ...profile, policyVersion: CURRENT_POLICY, updatedAt: now });
+      const revision = row.revision + 1;
+      db.prepare('UPDATE opponent_profiles SET revision = ?, updated_at = ?, data = ? WHERE id = ?').run(revision, now, data, row.id);
+      db.prepare('INSERT INTO opponent_profile_revisions (profile_id, revision, saved_at, note, data) VALUES (?,?,?,?,?)')
+        .run(row.id, revision, now, 'Policy 3: calls covering shoves on the chips at stake, sees locked boards, mixes bet sizes, weighs payout pressure, and gives tournament players their own traits', data);
     }
   },
 ];
@@ -434,11 +450,11 @@ export class Store {
   /** Per-event results and decision agreement, from each event and the player's own hands in it. */
   tournamentStats(): EventStats[] {
     const hands = this.db.prepare(`SELECT json_extract(data, '$.origin.start.tournamentId') AS tournamentId, json_extract(data, '$.heroSeat') AS heroSeat,
-      json_extract(data, '$.actions') AS actions, json_extract(data, '$.decisionReviews') AS reviews FROM hands
+      json_extract(data, '$.actions') AS actions, json_extract(data, '$.decisionReviews') AS reviews, json_extract(data, '$.createdAt') AS createdAt FROM hands
       WHERE deleted_at IS NULL AND json_extract(data, '$.origin.kind') = 'simulated' AND json_extract(data, '$.origin.start.kind') = 'tournament'`)
-      .all() as { tournamentId: string; heroSeat: number; actions: string; reviews: string | null }[];
+      .all() as { tournamentId: string; heroSeat: number; actions: string; reviews: string | null; createdAt: string | null }[];
     return eventStats(this.listTournaments(), hands.map((row) => ({
-      tournamentId: row.tournamentId, heroSeat: row.heroSeat, actions: JSON.parse(row.actions),
+      tournamentId: row.tournamentId, heroSeat: row.heroSeat, actions: JSON.parse(row.actions), ...(row.createdAt ? { createdAt: row.createdAt } : {}),
       ...(row.reviews ? { decisionReviews: JSON.parse(row.reviews) } : {}),
     })));
   }
@@ -520,8 +536,11 @@ export class Store {
     else if (action === null) hand = dealTournamentHand(tournament, profiles, this.listCharts(), randomSeed());
     else hand = actInTournament(tournament, action, profiles, this.tournamentHandCharts(tournament));
     return this.transaction(() => {
+      const now = new Date().toISOString();
+      // Stats group prizes by when the hero finished, which a later play-out of the field must not move.
+      if (tournament.players[0]?.finish && !tournament.heroFinishedAt) tournament.heroFinishedAt = now;
       const updated = this.db.prepare('UPDATE tournaments SET revision = ?, updated_at = ?, data = ? WHERE id = ? AND revision = ?')
-        .run(revision + 1, new Date().toISOString(), JSON.stringify(tournament), id, revision);
+        .run(revision + 1, now, JSON.stringify(tournament), id, revision);
       if (updated.changes !== 1) throw new ConflictError('The tournament has moved on. Reload the current decision.');
       if (hand) this.writeHand(hand);
       return tournamentView(tournament, revision + 1);
@@ -603,7 +622,11 @@ export class Store {
       return rows.map((row) => this.toRevision(row));
     });
     const legacyCharts = [...new Map(legacy.map((ref) => [`${ref.chart.id}:${ref.revision}`, ref])).values()];
-    return { revision, reviews: reviewsForReplay(hand, { charts: this.listCharts(), profiles, opponentCharts, startingChart }, legacyCharts) };
+    const gradedCharts = (hand.decisionReviews ?? []).flatMap((review) => {
+      const chart = review.chart && this.getChart(review.chart.id, review.chart.revision);
+      return chart ? [chart] : [];
+    });
+    return { revision, reviews: reviewsForReplay(hand, { charts: this.listCharts(), profiles, opponentCharts, startingChart, gradedCharts }, legacyCharts) };
   }
 
   /** Inserts or updates a hand and appends a revision. */
@@ -695,7 +718,7 @@ export class Store {
     if (!current) throw new NotFoundError(`Opponent type ${input.id} not found`);
     if (current.revision !== baseRevision) throw new ConflictError(`This opponent type is now at revision ${current.revision}; reload it before saving`);
     const now = new Date().toISOString();
-    const profile: OpponentProfile = { ...input, policyVersion: 2, updatedAt: now };
+    const profile: OpponentProfile = { ...input, policyVersion: CURRENT_POLICY, updatedAt: now };
     const revision = current.revision + 1;
     const data = JSON.stringify(profile);
     this.transaction(() => {
