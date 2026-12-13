@@ -7,15 +7,40 @@ import { navigate } from './App.tsx';
 const STATUS_TEXT: Record<string, string> = { complete: '✔ Complete', partial: '◐ Partial', invalid: '✖ Needs fixing' };
 const PAGE = 50;
 
-type Filter = 'all' | 'logged' | 'practice' | 'tournament';
-const FILTERS: [Filter, string][] = [['all', 'All'], ['logged', 'Logged'], ['practice', 'Practice'], ['tournament', 'Tournament']];
-const kindOf = (h: HandSummary): Exclude<Filter, 'all'> => h.tournamentId ? 'tournament' : h.originKind === 'real' ? 'logged' : 'practice';
+/** Where a hand came from, kept apart from its game type so logged tournament hands can be listed on their own. */
+type Source = 'all' | 'logged' | 'practice' | 'simulated-tournament';
+type Game = 'all' | 'cash' | 'tournament';
+const SOURCES: [Source, string][] = [['all', 'All'], ['logged', 'Logged'], ['practice', 'Practice'], ['simulated-tournament', 'Simulated tournaments']];
+const GAMES: [Game, string][] = [['all', 'Any game'], ['cash', 'Cash'], ['tournament', 'Tournament']];
+const sourceOf = (h: HandSummary): Exclude<Source, 'all'> => h.tournamentId ? 'simulated-tournament' : h.originKind === 'real' ? 'logged' : 'practice';
+const FILTER_KEY = 'poker-practice.library-filter';
+type LibraryFilter = { source: Source; game: Game; losses: boolean };
+const DEFAULT_FILTER: LibraryFilter = { source: 'all', game: 'all', losses: false };
+
+function savedFilter(): LibraryFilter {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(FILTER_KEY) ?? 'null') as Partial<LibraryFilter> | null;
+    return {
+      source: SOURCES.some(([key]) => key === saved?.source) ? saved!.source! : 'all',
+      game: GAMES.some(([key]) => key === saved?.game) ? saved!.game! : 'all',
+      losses: saved?.losses === true,
+    };
+  } catch {
+    return DEFAULT_FILTER;
+  }
+}
 
 export function Library() {
   const [hands, setHands] = useState<HandSummary[] | null>(null);
   const [presets, setPresets] = useState<Preset[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<Filter>('all');
+  const [filter, setFilterState] = useState<LibraryFilter>(savedFilter);
+  const setFilter = (patch: Partial<LibraryFilter>) => {
+    const next = { ...filter, ...patch };
+    setFilterState(next);
+    setLimit(PAGE);
+    try { sessionStorage.setItem(FILTER_KEY, JSON.stringify(next)); } catch { /* The filter is a convenience only. */ }
+  };
   const [limit, setLimit] = useState(PAGE);
 
   const load = () =>
@@ -59,15 +84,21 @@ export function Library() {
       ) : hands.length === 0 ? (
         <p className="muted">No hands yet. Choose Cash or Tournament to log the hand you want to study.</p>
       ) : (() => {
-        const counts = new Map<Filter, number>([['all', hands.length]]);
-        for (const h of hands) counts.set(kindOf(h), (counts.get(kindOf(h)) ?? 0) + 1);
-        const matching = filter === 'all' ? hands : hands.filter((h) => kindOf(h) === filter);
+        const fits = (h: HandSummary, f: LibraryFilter) => (f.source === 'all' || sourceOf(h) === f.source) &&
+          (f.game === 'all' || h.gameType === f.game) && (!f.losses || (h.heroNet !== null && h.heroNet < 0));
+        const count = (patch: Partial<LibraryFilter>) => hands.filter((h) => fits(h, { ...filter, ...patch })).length;
+        const matching = hands.filter((h) => fits(h, filter));
         return <>
-        <div className="row wrap filter-chips" role="group" aria-label="Show hands">
-          {FILTERS.map(([key, label]) => <button key={key} type="button" aria-pressed={filter === key} className={filter === key ? 'chip on' : 'chip'}
-            onClick={() => { setFilter(key); setLimit(PAGE); }}>{label} <span className="muted">{counts.get(key) ?? 0}</span></button>)}
+        <div className="row wrap filter-chips" role="group" aria-label="Source">
+          {SOURCES.map(([key, label]) => <button key={key} type="button" aria-pressed={filter.source === key} className={filter.source === key ? 'chip on' : 'chip'}
+            onClick={() => setFilter({ source: key })}>{label} <span className="muted">{count({ source: key })}</span></button>)}
         </div>
-        {matching.length === 0 ? <p className="muted">No hands of this kind yet.</p> : <table className="library">
+        <div className="row wrap filter-chips" role="group" aria-label="Game">
+          {GAMES.map(([key, label]) => <button key={key} type="button" aria-pressed={filter.game === key} className={filter.game === key ? 'chip on' : 'chip'}
+            onClick={() => setFilter({ game: key })}>{label} <span className="muted">{count({ game: key })}</span></button>)}
+          <label className="inline"><input type="checkbox" checked={filter.losses} onChange={(e) => setFilter({ losses: e.target.checked })} /> Losses only <span className="muted">{count({ losses: true })}</span></label>
+        </div>
+        {matching.length === 0 ? <p className="muted">No hands match these filters.</p> : <table className="library">
           <thead>
             <tr><th>Played</th><th>Hand</th><th>Game · blinds</th><th>Hero</th><th>Status</th><th>Actions</th><th /></tr>
           </thead>
@@ -78,7 +109,9 @@ export function Library() {
                 <td>
                   <a href={`#/hand/${h.id}`}>{h.label || '(no label)'}</a>
                   {h.hasDecisionPoint && <span className="badge badge-dp" title="Has a marked decision point">◆ decision</span>}
-                  {h.tournamentId ? <span className="badge">Tournament</span> : h.originKind === 'simulated' && <span className="badge" title="Simulated practice hand">practice vs {h.opponentTypes.join(', ')}</span>}
+                  {h.selection === 'picked' && <span className="badge" title="Picked for review: kept out of leak trends and session stats">picked</span>}
+                  {h.reconsiderations > 0 && <span className="badge" title="Times you chose again at a decision before seeing the result">reconsidered ×{h.reconsiderations}</span>}
+                  {h.tournamentId ? <span className="badge">Simulated tournament</span> : h.originKind === 'real' && h.gameType === 'tournament' ? <span className="badge">Tournament</span> : h.originKind === 'simulated' && <span className="badge" title="Simulated practice hand">practice vs {h.opponentTypes.join(', ')}</span>}
                   {h.originKind === 'practice' && <span className="badge">practice</span>}
                   {h.heroNet !== null && <span className={`badge ${h.heroNet >= 0 ? 'badge-dp' : 'badge-invalid'}`}>{h.heroNet >= 0 ? '+' : '−'}{formatBB(Math.abs(h.heroNet), h.bigBlind)}</span>}
                 </td>

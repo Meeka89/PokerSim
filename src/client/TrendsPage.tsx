@@ -15,8 +15,9 @@ const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : 'â€
 const one = (n: number) => (Math.round(n * 10) / 10).toString();
 
 const CAVEAT: Record<TrendSample, string> = {
-  'real-cash': 'These are the hands you chose to log, so trends describe that sample rather than your overall game. Each decision is compared with the current chart revision.',
-  'real-tournament': 'These are the hands you chose to log, so trends describe that sample rather than your overall game. Tournament references use chip EV and the current chart revision.',
+  'real-cash': 'Logged cash hands you marked as part of a fully recorded session, so wins, folds and losses all count. Each decision is compared with the current chart revision.',
+  'real-tournament': 'Logged tournament hands you marked as part of a fully recorded session. Tournament references use chip EV and the current chart revision.',
+  picked: 'Hands you logged to review, usually because they lost. A sample picked that way overstates mistakes, so no trend is flagged here; each decision is shown against the current chart revision instead. Mark a hand as part of a full session in the hand editor to count it in the session samples.',
   simulated: 'Practice hands against simulated opponents, counting only decisions you made. Each is compared with the current chart revision.',
   drill: 'Every drill decision, including archived departures. Each is judged against the chart revision you drilled.',
 };
@@ -103,12 +104,12 @@ export function TrendsPage() {
         </details>
       </section>
 
-      <section className="panel">
+      {active === 'picked' ? <PickedDecisions evidence={evidence} /> : <section className="panel">
         <h2>Flagged trends</h2>
         {flagged.length === 0
           ? <p className="muted">{decisions === 0 ? 'No compared decisions in this sample yet.' : 'Nothing flagged: no spot shows a gap that chance would not easily explain.'}</p>
           : flagged.map((trend, i) => <FindingCard key={trend.key} trend={trend} open={i === 0} />)}
-      </section>
+      </section>}
 
       {trends.length > 0 && (
         <details className="panel">
@@ -134,6 +135,36 @@ export function TrendsPage() {
         </details>
       )}
     </div>
+  );
+}
+
+/** Picked hands, one decision at a time: those the chart takes least often first. Nothing here is a trend. */
+function PickedDecisions({ evidence }: { evidence: TrendEvidence[] }) {
+  const rows = [...evidence].sort((a, b) => a.reference[a.action] - b.reference[b.action] || (b.date ?? '').localeCompare(a.date ?? ''));
+  const departures = rows.filter((e) => e.reference[e.action] === 0).length;
+  return (
+    <section className="panel">
+      <h2>Decisions in picked hands</h2>
+      <p className="muted small">{rows.length === 0 ? 'No picked hand has a preflop decision a chart covers yet.'
+        : `${departures} of ${rows.length} ${rows.length === 1 ? 'decision takes' : 'decisions take'} an action the chart never takes for that hand. These are examples to study, not rates.`}</p>
+      {rows.length > 0 && <div className="coverage-wrap">
+        <table className="library">
+          <thead><tr><th>Decision</th><th>Date</th><th>Spot</th><th>Hand</th><th>You</th><th>Chart for this hand</th></tr></thead>
+          <tbody>
+            {rows.map((e, i) => (
+              <tr key={i} className={e.reference[e.action] === 0 ? 'trend-contributes' : ''}>
+                <td>{e.source.kind === 'hand' ? <a href={replayDecisionHref(e.source.handId, e.source.actionIndex)}>{e.source.label || '(no label)'}</a> : 'Drill'}</td>
+                <td className="nowrap">{e.date ?? 'Unknown'}</td>
+                <td className="small">{e.chartName} rev {e.chartRevision}</td>
+                <td>{e.handClass}{e.depth !== null ? <span className="muted"> Â· {formatBB(e.depth)}</span> : null}</td>
+                <td>{ACTION_LABEL[e.action]} <span className="muted small">({one(e.reference[e.action])}%)</span></td>
+                <td>{mixText(e.reference)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>}
+    </section>
   );
 }
 

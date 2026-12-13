@@ -99,7 +99,8 @@ function bbHand(id: string, cards: [Card, Card] | null, response: HandAction, mo
 
 describe('evidence from logged hands', () => {
   it('matches each decision with the current chart revision and lists missing cards as uncovered', () => {
-    const hands = [bbHand('fold-k9o', ['Kh', '9d'], { seat: 2, type: 'fold' }), bbHand('no-cards', null, { seat: 2, type: 'fold' })]
+    const session = { origin: { kind: 'real' as const, selection: 'session' as const } };
+    const hands = [bbHand('fold-k9o', ['Kh', '9d'], { seat: 2, type: 'fold' }, session), bbHand('no-cards', null, { seat: 2, type: 'fold' }, session)]
       .map((h) => observeHand(h)!);
     const { evidence, uncovered } = evidenceFromHands(hands, charts);
     expect(evidence).toHaveLength(1);
@@ -108,6 +109,20 @@ describe('evidence from logged hands', () => {
       reference: { fold: 0, call: 100, raise: 0 }, source: { kind: 'hand', handId: 'fold-k9o', actionIndex: 5 },
     });
     expect(uncovered).toEqual([expect.objectContaining({ handId: 'no-cards', reason: "The hero's cards were not recorded" })]);
+  });
+
+  it('keeps hands picked for review in their own sample, which is never flagged', () => {
+    // Twelve picked folds the chart always calls would be a strong overfolding flag in a session sample.
+    const picked = Array.from({ length: 12 }, (_, i) => bbHand(`picked-${i}`, ['Kh', '9d'], { seat: 2, type: 'fold' }));
+    const legacy = { ...picked[0], id: 'legacy', origin: { kind: 'real' } } as HandRecord; // saved before the choice existed
+    const { evidence } = evidenceFromHands([...picked, legacy].map((h) => observeHand(h)!), charts);
+    expect(new Set(evidence.map((e) => e.sample))).toEqual(new Set(['picked']));
+    const [trend] = spotTrends(evidence);
+    expect(trend.decisions).toBe(13);
+    expect(trend.findings).toEqual([]);
+    expect(trend.pending).toBe('Picked hands are compared one by one, not flagged');
+    const session = picked.map((h) => ({ ...h, origin: { kind: 'real' as const, selection: 'session' as const } }));
+    expect(spotTrends(evidenceFromHands(session.map((h) => observeHand(h)!), charts).evidence)[0].findings[0]).toMatchObject({ action: 'fold', direction: 'more' });
   });
 
   it('judges a decision the same whether the hand was later won or lost', () => {

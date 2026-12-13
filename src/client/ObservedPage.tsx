@@ -93,7 +93,8 @@ export function ObservedPage() {
         <div className="form-grid">
           <label>Sample
             <select value={f.sample} onChange={(e) => set({ sample: e.target.value as HandSample })}>
-              <option value="real">Real hands</option><option value="fresh">Fresh practice deals</option><option value="targeted">Targeted practice</option>
+              <option value="real">Real hands from full sessions</option><option value="picked">Real hands picked for review</option>
+              <option value="fresh">Fresh practice deals</option><option value="targeted">Targeted practice</option>
             </select>
           </label>
           <label>Game

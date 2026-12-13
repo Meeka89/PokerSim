@@ -18,7 +18,7 @@ export interface PracticeResult {
   id: string;
   label: string;
   game: HandRecord['settings']['game']['type'];
-  sample: Exclude<HandSample, 'real'>;
+  sample: Exclude<HandSample, 'real' | 'picked'>;
   tableSetup: 'random' | 'custom' | null;
   heroPosition: string;
   forcedPosts: Units;

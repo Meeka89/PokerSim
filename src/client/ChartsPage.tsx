@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
-import { MAX_OTHERS, SCENARIOS, countsPlayers, coveringRaise, isAllIn, isLimpLine, isMultiwayLine, matchChart, multiwayText, referenceTableSizes, scenarioLabel, spotLabel, uncoveredReason, validateSpot, type ChartRevision, type ChartSpot, type Scenario, type SpotQuery } from '../engine/charts.ts';
+import { MAX_OTHERS, SCENARIOS, countsPlayers, coveringRaise, isAllIn, isLimpLine, isMultiwayLine, matchChart, matchCloseness, multiwayText, referenceTableSizes, scenarioLabel, spotLabel, uncoveredReason, validateSpot, type ChartRevision, type ChartSpot, type Scenario, type SpotQuery } from '../engine/charts.ts';
 import { PREFLOP_STUDY_SOURCES } from '../engine/lowStakesCharts.ts';
 import { HEADS_UP_STUDY_SOURCES } from '../engine/headsUpCharts.ts';
 import { HEADS_UP_TOURNAMENT_SOURCES } from '../engine/headsUpTournamentCharts.ts';
@@ -50,6 +50,25 @@ export function useChartBrowserState() {
     try { sessionStorage.setItem(BROWSE_KEY, JSON.stringify(state)); } catch { /* Keep the selection in memory if storage is unavailable. */ }
   }, [state]);
   return [state, setState] as const;
+}
+
+/**
+ * The numbers a chart assumes, side by side with the actual spot: effective depth (actual and chart), the raise faced,
+ * the ante and the table size.
+ */
+export function SpotFacts({ actualDepth, chart, tableSize }: { actualDepth: number | null; chart: ChartSpot; tableSize?: number }) {
+  const ante = chart.gameType === 'tournament' ? '1 BB big-blind ante' : chart.tableSize === 2 ? 'No ante · 0.4 BB small blind' : 'No ante';
+  const faced = chart.threeBetTo ?? chart.openTo;
+  const gap = actualDepth === null ? 0 : actualDepth - chart.depth;
+  return (
+    <dl className="review-facts spot-facts">
+      {actualDepth !== null && <div><dt>Your effective stack</dt><dd>{formatBB(actualDepth)}</dd></div>}
+      <div><dt>Chart depth</dt><dd>{formatBB(chart.depth)}{gap ? ` (${formatBB(Math.abs(gap))} ${gap > 0 ? 'shallower' : 'deeper'})` : ''}</dd></div>
+      {faced !== null && <div><dt>{chart.threeBetTo !== null ? 'Re-raise faced' : chart.scenario === 'vs-3bet' ? 'Hero opened to' : 'Raise faced'}</dt><dd>{formatBB(faced)}</dd></div>}
+      <div><dt>Ante</dt><dd>{ante}</dd></div>
+      {tableSize !== undefined && tableSize !== chart.tableSize && <div><dt>Table</dt><dd>{chart.tableSize}-max reference for {tableSize} players</dd></div>}
+    </dl>
+  );
 }
 
 /** Look up a spot and browse charts and coverage by game, table size and stack. */
@@ -188,16 +207,20 @@ export function ChartsPage({ browser, setBrowser }: { browser: ChartBrowserState
             </label>
           )}
         </div>
-        {charts && (match ? (
-          <div className="alert ok lookup-result">
+        {charts && (match ? (() => {
+          const closeness = matchCloseness(query.depth!, match.chart.spot.depth, match.chart.spot.tableSize === query.tableSize);
+          return <div className={`alert ${closeness === 'approximate' ? 'warning' : 'ok'} lookup-result`}>
+            <span className={`badge ${closeness === 'exact' ? 'badge-dp' : closeness === 'close' ? '' : 'badge-invalid'}`}>
+              {closeness === 'exact' ? 'Exact match' : closeness === 'close' ? 'Close match' : 'Large approximation'}</span>{' '}
             <strong>{match.chart.name}</strong> — {spotLabel(match.chart.spot)}{' '}
-            {match.chart.spot.tableSize !== query.tableSize && <span className="muted">{match.chart.spot.tableSize}-max reference for {query.tableSize} players.{' '}</span>}
-            {match.depthDifference ? <span className="muted">Closest chart for {formatBB(query.depth!)} effective.</span> : null}{' '}
+            <SpotFacts actualDepth={query.depth!} chart={match.chart.spot} tableSize={query.tableSize} />
+            {closeness === 'approximate' && <p className="small">No chart is near {formatBB(query.depth!)}. The closest one is {formatBB(Math.abs(match.depthDifference ?? 0))} {(match.depthDifference ?? 0) > 0 ? 'shallower' : 'deeper'}, and ranges can change a lot over that gap.</p>}
             {coveredShove && <span className="muted">A {formatBB(coveredShove.faced)} raise covers {formatBB(query.depth!)} effective, so it uses the {formatBB(coveredShove.chart)} shove; the excess goes back to the raiser.{' '}</span>}
             <button type="button" className="primary" onClick={() => navigate(`/charts/${match.chart.id}`)}>Open chart</button>{' '}
+            <button type="button" onClick={() => navigate(`/study/${encodeURIComponent(match.chart.id)}?depth=${query.depth}`)}>Study as flashcards</button>{' '}
             <button type="button" onClick={() => navigate(`/drill/${match.chart.id}`)}>Drill it</button>
-          </div>
-        ) : (
+          </div>;
+        })() : (
           <div className="alert warning lookup-result">
             <strong>Uncovered spot.</strong> {uncoveredReason(all, query)}.{' '}
             {newSpot && validateSpot(newSpot).length === 0 && <button type="button" onClick={() => navigate(`/charts/new?spot=${encodeSpot(newSpot)}`)}>Create a chart for this spot</button>}

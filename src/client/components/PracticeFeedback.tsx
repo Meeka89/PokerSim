@@ -5,7 +5,7 @@ const streets: Street[] = ['preflop', 'flop', 'turn', 'river'];
 const formatPercent = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const pct = (value: number) => value > 0 && value < 0.01 ? '<0.01%' : `${formatPercent.format(value)}%`;
 
-function Decision({ review, recalculated = false }: { review: PracticeDecisionReview; recalculated?: boolean }) {
+export function Decision({ review, recalculated = false }: { review: PracticeDecisionReview; recalculated?: boolean }) {
   const { frequency } = review;
   const sizing = practiceDeparture(review) === 'sizing';
   const status = review.kind === 'postflop' ? 'Evidence' : frequency === null ? 'Unrated' : frequency > 0 ? 'Supported' : sizing ? 'Sizing departure' : 'Action departure';

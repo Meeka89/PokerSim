@@ -1,11 +1,11 @@
 import { boardCardsForStreet, isCard } from './cards.ts';
-import { actionForChartOption, chartActionAmount, chartShoveBelow, classFrequencies, gradeAction, isAllIn, matchChart, namedTableSize, rangeOptionForAction, uncoveredReason, type ChartRevision } from './charts.ts';
+import { actionForChartOption, chartActionAmount, chartShoveBelow, classFrequencies, gradeAction, isAllIn, matchChart, matchCloseness, namedTableSize, rangeOptionForAction, uncoveredReason, type ChartRevision } from './charts.ts';
 import { preflopContext } from './decisions.ts';
 import { formatBB } from './money.ts';
 import { preflopIcmFacts, reviewPostflop, type DecisionReferences } from './postflopReview.ts';
 import { cardsToClass } from './range.ts';
 import { checkAction, largestOtherCommitment, replayHand, type Replay } from './replay.ts';
-import { UNITS_PER_BB, type Card, type ChartDeparture, type HandAction, type HandRecord, type PracticeDecisionReview, type Street } from './types.ts';
+import { UNITS_PER_BB, type Card, type ChartDeparture, type HandAction, type HandRecord, type PracticeDecisionReview, type Reconsideration, type Street } from './types.ts';
 
 function actionLabel(action: HandAction, bb: number): string {
   const verb = action.type[0].toUpperCase() + action.type.slice(1);
@@ -87,7 +87,9 @@ export function reviewPracticeDecision(
     notes.push(`${named}-player ${game} uses the ${revision.chart.spot.tableSize}-max reference for ${revision.chart.spot.heroPosition}${revision.chart.spot.villainPosition ? ` vs ${revision.chart.spot.villainPosition}` : ''}.`);
   }
   if (match.depthDifference) {
-    notes.push(`Chart depth ${formatBB(revision.chart.spot.depth)}. Effective depth at the decision ${formatBB(revision.chart.spot.depth + match.depthDifference)}.`);
+    const actual = revision.chart.spot.depth + match.depthDifference;
+    const large = matchCloseness(actual, revision.chart.spot.depth) === 'approximate';
+    notes.push(`${large ? 'Large approximation: chart' : 'Chart'} depth ${formatBB(revision.chart.spot.depth)}. Effective depth at the decision ${formatBB(actual)}.${large ? ' Ranges can change a lot over that gap, so treat this grade as rough.' : ''}`);
   }
   if (covered) {
     notes.push(`The ${formatBB(covered.faced)} raise covers your stack. You can contest ${formatBB(covered.contested)} in total this street, so it is graded as the chart’s ${formatBB(covered.chart)} shove and the excess returns to the raiser. A bigger shove may come from a different range than the chart assumes.`);
@@ -228,4 +230,37 @@ export function reviewsForReplay(
     reviews.push(review);
   }
   return reviews;
+}
+
+/**
+ * The hand as the hero saw it before acting at `actionIndex`: the earlier actions, the board through that street and
+ * only the hero's cards. Null when the hero does not act there or the history before it is invalid.
+ */
+export function decisionSpot(hand: HandRecord, actionIndex: number): { spot: HandRecord; before: Replay } | null {
+  if (!Number.isInteger(actionIndex) || actionIndex < 0 || actionIndex > hand.actions.length) return null;
+  const prior = replayHand({ ...hand, actions: hand.actions.slice(0, actionIndex) });
+  if (!prior.final || prior.next?.seat !== hand.heroSeat || prior.actions.some((entry) => entry.status !== 'ok')) return null;
+  const street = prior.final.phase as Street;
+  const hero = hand.holeCards[String(hand.heroSeat)];
+  const spot: HandRecord = {
+    ...hand, actions: hand.actions.slice(0, actionIndex), board: hand.board.slice(0, boardCardsForStreet(street)),
+    holeCards: hero ? { [hand.heroSeat]: hero } : {},
+  };
+  const before = replayHand(spot);
+  return before.next?.seat === hand.heroSeat ? { spot, before } : null;
+}
+
+/** Grades a new choice at a saved decision next to what the hero recorded there, with the same references. */
+export function reconsiderDecision(
+  hand: HandRecord, actionIndex: number, action: HandAction, references: DecisionReferences,
+): Pick<Reconsideration, 'review' | 'recorded' | 'recordedReview'> | { error: string } {
+  const found = decisionSpot(hand, actionIndex);
+  if (!found) return { error: 'The hero does not act at that point in this hand.' };
+  if (action.seat !== hand.heroSeat) return { error: 'Choose an action for the hero.' };
+  const review = reviewPracticeDecision(found.spot, found.before, action, references);
+  if (!review) return { error: 'Choose an action that is legal at this decision.' };
+  const logged = hand.actions[actionIndex];
+  const recorded = logged?.seat === hand.heroSeat ? logged : null;
+  const recordedReview = recorded ? reviewPracticeDecision(found.spot, found.before, recorded, references) : null;
+  return { review, recorded, recordedReview };
 }

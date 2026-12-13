@@ -14,11 +14,18 @@ import type { Units } from './types.ts';
 export const TREND_ACTIONS = ['fold', 'check', 'call', 'raise'] as const satisfies readonly OptionKind[];
 export type TrendAction = typeof TREND_ACTIONS[number];
 
-/** The four samples are never mixed: logged hands are chosen by the player, drills and simulations are generated. */
-export type TrendSample = 'real-cash' | 'real-tournament' | 'simulated' | 'drill';
+/**
+ * The samples are never mixed. Real cash and tournament samples hold logged hands from fully recorded sessions. Hands
+ * picked for review are selected, usually because they lost, so they are listed decision by decision and never flagged.
+ * Drills and simulations are generated.
+ */
+export type TrendSample = 'real-cash' | 'real-tournament' | 'picked' | 'simulated' | 'drill';
+/** Samples representative enough to flag a recurring gap. */
+export const FLAGGED_SAMPLES: readonly TrendSample[] = ['real-cash', 'real-tournament', 'simulated', 'drill'];
 export const TREND_SAMPLES: { id: TrendSample; label: string }[] = [
-  { id: 'real-cash', label: 'Real cash hands' },
-  { id: 'real-tournament', label: 'Real tournament hands' },
+  { id: 'real-cash', label: 'Session cash hands' },
+  { id: 'real-tournament', label: 'Session tournament hands' },
+  { id: 'picked', label: 'Hands picked for review' },
   { id: 'simulated', label: 'Simulated hands' },
   { id: 'drill', label: 'Drills' },
 ];
@@ -82,6 +89,7 @@ export function mixFromKeys(frequencies: { key: string; frequency: number }[]): 
 }
 
 function handSample(hand: ObservedHand): TrendSample {
+  if (hand.sample === 'picked') return 'picked';
   if (hand.sample !== 'real') return 'simulated';
   return hand.gameType === 'cash' ? 'real-cash' : 'real-tournament';
 }
@@ -230,7 +238,8 @@ export function spotTrends(evidence: TrendEvidence[]): SpotTrend[] {
     const label = groupLabel(spot);
     const decisions = list.reduce((n, e) => n + e.count, 0);
     const comparisons = compareActions(list);
-    const enough = decisions >= MIN_DECISIONS;
+    const flaggable = FLAGGED_SAMPLES.includes(list[0].sample);
+    const enough = flaggable && decisions >= MIN_DECISIONS;
     const findings = enough
       // Strongest first; on a tie, folds lead, since overfolding and underfolding are the gaps the player usually asks about.
       ? comparisons.filter((c) => Math.abs(c.excess) >= MIN_EXCESS && Math.abs(c.z) >= MIN_Z).map((c) => explain(c, decisions, label))
@@ -241,7 +250,8 @@ export function spotTrends(evidence: TrendEvidence[]): SpotTrend[] {
     const charts = [...new Map(list.map((e) => [`${e.chartId}:${e.chartRevision}`, { chartId: e.chartId, chartRevision: e.chartRevision, chartName: e.chartName }])).values()];
     trends.push({
       key, sample: list[0].sample, spot, label, decisions, evidence: list, comparisons, findings, charts,
-      pending: enough ? null : `${decisions} of the ${MIN_DECISIONS} decisions needed before a trend can be flagged`,
+      pending: !flaggable ? 'Picked hands are compared one by one, not flagged'
+        : enough ? null : `${decisions} of the ${MIN_DECISIONS} decisions needed before a trend can be flagged`,
       dates: { first: dates[0] ?? null, last: dates.at(-1) ?? null },
     });
   }

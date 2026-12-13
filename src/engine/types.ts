@@ -123,6 +123,24 @@ export interface PracticeDecisionReview {
   recalculated?: PracticeDecisionReview;
 }
 
+/**
+ * A second try at a saved hand's decision, made before the rest of the hand is shown. The hand itself is unchanged. The
+ * new choice and the recorded one are graded together, with the same references and only what the hero knew then.
+ */
+export interface Reconsideration {
+  id: string;
+  handId: string;
+  /** The hand revision the decision was taken from. */
+  handRevision: number;
+  actionIndex: number;
+  savedAt: string;
+  action: HandAction;
+  review: PracticeDecisionReview;
+  /** What the hero did at this decision in that revision, when recorded, and its review under the same references. */
+  recorded: HandAction | null;
+  recordedReview: PracticeDecisionReview | null;
+}
+
 export interface HandAction {
   seat: number;
   type: ActionType;
@@ -180,10 +198,26 @@ export type SimulationStart =
   | { kind: 'fresh'; random?: { opponents: RandomOpponentChoice } }
   | { kind: 'tournament'; tournamentId: string; handNumber: number; tableNumber?: number }
   | { kind: 'chart'; chartId: string; chartRevision: number }
-  | { kind: 'hand'; sourceHandId: string; sourceActionIndex: number };
+  | {
+    kind: 'hand'; sourceHandId: string; sourceActionIndex: number;
+    /**
+     * Sampled: unknown and recorded opponent cards alike are drawn from each opponent's assumed range. Shown: recorded
+     * opponent cards are kept. Practice copies saved before the choice kept recorded cards.
+     */
+    opponentCards?: PracticeOpponentCards;
+  };
+
+/**
+ * Why a logged hand was saved. A hand picked for review (the default, and every hand logged before the choice existed)
+ * is a selected example, usually a loss, so it stays out of leak trends. A hand from a fully recorded session counts.
+ */
+export type LoggedSelection = 'picked' | 'session';
+
+/** Which cards the opponents hold in a practice copy of a logged decision. */
+export type PracticeOpponentCards = 'sampled' | 'shown';
 
 export type HandOrigin =
-  | { kind: 'real' }
+  | { kind: 'real'; selection?: LoggedSelection }
   | { kind: 'practice'; sourceHandId: string; sourceActionIndex: number }
   | {
       kind: 'simulated';

@@ -29,7 +29,7 @@ export function isSettings(value: unknown): value is GameSettings {
 
 function isOrigin(origin: unknown): origin is HandRecord['origin'] {
   if (!object(origin)) return false;
-  if (origin.kind === 'real') return true;
+  if (origin.kind === 'real') return origin.selection === undefined || origin.selection === 'picked' || origin.selection === 'session';
   if (origin.kind === 'practice') return typeof origin.sourceHandId === 'string' && integer(origin.sourceActionIndex);
   if (origin.kind !== 'simulated' || !integer(origin.seed) || !optionalInteger(origin.firstHeroAction) || !object(origin.start)) return false;
   const start = origin.start;
@@ -40,7 +40,8 @@ function isOrigin(origin: unknown): origin is HandRecord['origin'] {
     (start.kind === 'tournament' && typeof start.tournamentId === 'string' && integer(start.handNumber) && Number(start.handNumber) > 0 &&
       (start.tableNumber === undefined || (integer(start.tableNumber) && Number(start.tableNumber) > 0))) ||
     (start.kind === 'chart' && typeof start.chartId === 'string' && integer(start.chartRevision)) ||
-    (start.kind === 'hand' && typeof start.sourceHandId === 'string' && integer(start.sourceActionIndex));
+    (start.kind === 'hand' && typeof start.sourceHandId === 'string' && integer(start.sourceActionIndex) &&
+      (start.opponentCards === undefined || start.opponentCards === 'sampled' || start.opponentCards === 'shown'));
   const unit = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= -1 && value <= 1;
   const traitsOk = (traits: unknown) => traits === undefined || (object(traits) && unit(traits.loose) && unit(traits.aggressive) && unit(traits.sticky));
   const pressure = origin.pressure;

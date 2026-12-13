@@ -362,3 +362,19 @@ button.chip.on .muted { color: #cfe0f5; }
 .chart-tooltip { position: absolute; top: 4px; width: 190px; pointer-events: none; background: var(--bg); border: 1px solid var(--border);
   border-radius: 6px; padding: 6px 8px; box-shadow: 0 4px 12px #0008; z-index: 2; }
 .chart-tooltip .tooltip-row { display: flex; align-items: center; gap: 6px; }
+
+/* A second try at a decision beside what was recorded. */
+.reconsider-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 8px; }
+
+/* Chart flashcards */
+.study-layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; align-items: start; }
+@media (max-width: 1150px) { .study-layout { grid-template-columns: 1fr; } }
+.study-card-layout { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .study-card-layout { grid-template-columns: 1fr; } }
+.study-hand { display: flex; align-items: center; gap: 16px; margin: 12px 0; }
+.study-class { font-size: 2.6rem; font-weight: 700; letter-spacing: 0.02em; }
+.study-example { display: inline-flex; gap: 4px; }
+.study-hidden { min-height: 6em; }
+.study-pins { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.study-pins a.on { font-weight: 700; }
+.spot-facts { margin: 8px 0; }

@@ -126,6 +126,18 @@ Step through a saved hand to see each hero decision. A raise past the effective 
 
 Postflop review shows the made hand, board texture, position, pot, stack-to-pot ratio, and the price of a call. For a heads-up call that closes betting into a single pot, available saved opponent assumptions let the app weight the possible holdings by earlier actions and enumerate the remaining boards. The resulting equity and call EV are conditional estimates in chips before rake. Exact strategy frequencies also depend on the ranges, betting tree and equity objective used for a solution. [GTO Wizard custom solutions](https://help.gtowizard.com/how-to-build-custom-solutions/)
 
+## Reviewing your real hands
+
+Each logged hand records **Why logged** in the hand editor. **Picked for review** is the default, and every hand logged before the choice existed counts as picked. Picked hands are usually losses you chose to study, so a sample of them overstates mistakes. Trends list their decisions one by one under **Hands picked for review**, and never flag a leak from them. Observed play shows them as a separate sample. Choose **Part of a full session** for hands from a session you logged completely, wins and folds included. Those count in the session cash and tournament trends.
+
+The hand library filters by source (logged, practice, simulated tournaments) and game separately, so **Logged** + **Tournament** + **Losses only** lists the tournament losses you logged. A hand with a marked decision opens at that decision. The first time a logged hand opens there, the rest of the hand, its result and its review stay hidden until you choose again. Your new choice is saved and graded next to the recorded action, with the same references and only what you knew at that point. **Choose again with the rest hidden** repeats this at any hero decision, in any hand. Second tries are kept with the hand revision they were made on, and the replay lists them.
+
+At the end of a replay, **Decision and result** separates each graded decision from how the hand went. A call or chart action the evidence supports reads as a supported decision with a losing result, not as a mistake. A departure that won still reads as a departure. Decisions no chart or call estimate covers say so.
+
+A heads-up call that closes the betting in a logged hand is modeled with the opponent type you set on that seat, using the current revision of that type. A real player chose those bet sizes, so only the action types narrow the range. Change the seat's type to see whether the verdict holds.
+
+**Practice from here** draws new opponent cards from each opponent's range by default, narrowed by every recorded action type, so you don't replay against cards you already know. **Keep the cards they showed** keeps recorded opponent cards. The practice hand records which you used.
+
 ## Study charts
 
 Open **Charts** and pick **Game**, **Players** and **Stack** under **Coverage** to browse six-max 100 BB cash or 5, 10, 15, 20, and 25 BB tournament charts. The 5 BB first-in charts use shove or fold. At 10 and 15 BB, the charts cover openings, responses to small raises and open shoves, and calls against reshoves. At 20 BB, they also cover standard 3-bets and 4-bet shoves. Cash ranges assume meaningful postflop rake and no flop, no drop. Tournament ranges use equal starting stacks, chip EV, a 0.5 BB small blind, and a 1 BB big-blind ante. Depth is measured before posting the ante. The lookup and decision review use the closest compatible chart by stack depth. For a spot with 10, 15 and 25 BB charts, 11.5 BB uses the 10 BB chart, 13.5 BB uses 15 BB, and 24 BB uses 25 BB. The actual stacks set betting and call amounts. The charts include simplified frequencies and link to the study sources.
@@ -151,6 +163,10 @@ At 15, 20, and 25 BB tournament, the button mixes folds, limps, 2 BB opens, and 
 To regenerate those all-in calls after editing the source ranges, download [George Li's preflop equity JSON](https://georgelipoker.com/data/preflop-equity.json) and run `node scripts/generate-heads-up-tournament-calls.ts path/to/preflop-equity.json`.
 
 **Play → Custom table** lets you choose a covered depth for heads-up, 6-max, or 7-max tournament play. **Use preflop charts** is on by default and also applies to matching two-player random deals. The opponent samples the chart with the hand seed and uses its selected profile for other depths, unmatched lines, and postflop. Saved replays identify the chart revision at the action where it was used.
+
+Saved charts open read-only. Choose **Edit chart** to paint or change one. Simulated opponents that follow the study charts use the current revision in new hands, and saved hands and events keep the revision they used. The lookup labels each match as **Exact**, **Close** or a **Large approximation**: more than 2 BB and more than 20% away from your stack depth. It shows your depth, the chart's depth, the raise faced and the ante together.
+
+Open **Study → Flashcards**, or **Study as flashcards** from a chart or a lookup, to study one chart a hand at a time. Press Space to reveal the chart's mix and grid, and use the arrow keys to move between cards. Decks cover all 169 hands, only hands the chart ever plays, or only mixed hands. Pin a chart to keep it in the flashcards list. Flashcards are read-only and save nothing except pins and the last spot studied. Schema 26 adds the second tries and the pins.
 
 Open **Charts → Postflop charts** for board-specific examples of continuation betting, blind defense, multiway play, turn barrels and probes, and river value bets, bluffs and calls. These tables are study references. Practice feedback grades with the existing chart or opponent model it cites.
 

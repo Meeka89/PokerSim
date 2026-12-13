@@ -8,7 +8,11 @@ export const STAT_NAMES = {
   vpip: 'VPIP', pfr: 'PFR', threeBet: '3-bet', foldToThreeBet: 'Fold to 3-bet', flopCBet: 'Flop c-bet',
 } as const;
 export type Stat = keyof typeof STAT_NAMES;
-export type HandSample = 'real' | 'fresh' | 'targeted';
+/**
+ * Real: logged hands from a fully recorded session. Picked: logged hands chosen for review, usually losses, which describe
+ * only what was picked. Fresh and targeted: simulated practice.
+ */
+export type HandSample = 'real' | 'picked' | 'fresh' | 'targeted';
 
 export interface StatOpportunity {
   stat: Stat;
@@ -52,7 +56,7 @@ function knownAggressionOpportunity(result: ActionResult | undefined): result is
 export function observeHand(hand: HandRecord): ObservedHand | null {
   if (hand.origin.kind === 'simulated' && hand.origin.start.kind === 'tournament') return null;
   const { origin, heroSeat } = hand;
-  const sample: HandSample = origin.kind === 'real' ? 'real'
+  const sample: HandSample = origin.kind === 'real' ? origin.selection === 'session' ? 'real' : 'picked'
     : origin.kind === 'simulated' && origin.start.kind === 'fresh' ? 'fresh' : 'targeted';
   const start = origin.kind === 'real' ? 0 : origin.kind === 'practice' ? origin.sourceActionIndex
     : origin.firstHeroAction !== null && origin.start.kind === 'hand' ? Math.max(origin.firstHeroAction, origin.start.sourceActionIndex)
