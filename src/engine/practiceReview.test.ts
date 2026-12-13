@@ -176,3 +176,35 @@ describe('short-handed and vacant-seat preflop references', () => {
     expect(review.explanation).not.toContain('uses the 7-max reference');
   });
 });
+
+describe('shoves past the effective stack', () => {
+  const at = '2026-12-07T00:00:00.000Z';
+  const library = tournamentStackCharts(at).map((entry) => ({ chart: entry, revision: 1, savedAt: at, note: '' }));
+  const settings = BUILT_IN_PRESETS.find((p) => p.settings.game.type === 'tournament')!.settings;
+
+  /** Six-handed, hero on the CO with 15 BB and 22; everyone else has 10 BB, so the effective stack is 10 BB. */
+  function coShove() {
+    const hand: HandRecord = newHand({ ...settings, tableSize: 6 }, 'shove', at);
+    const positions = replayHand(hand).positions;
+    const seatOf = (name: string) => Number(Object.entries(positions).find(([, n]) => n === name)![0]);
+    const hero = seatOf('CO');
+    hand.seats.forEach((seat) => { seat.stack = seat.seat === hero ? 1500 : 1000; });
+    Object.assign(hand, { heroSeat: hero, holeCards: { [hero]: ['2s', '2d'] },
+      actions: ['UTG', 'HJ'].map((name) => ({ seat: seatOf(name), type: 'fold' as const })) });
+    return { hand, hero };
+  }
+
+  it('grades a 15 BB shove into 10 BB stacks as the chart’s 10 BB all-in, with a note', () => {
+    const { hand, hero } = coShove();
+    const review = reviewPracticeDecision(hand, replayHand(hand), { seat: hero, type: 'raise', to: 1500 }, { charts: library })!;
+    expect(review).toMatchObject({ kind: 'chart', frequency: 100, chosen: 'All-in (15 BB)' });
+    expect(review.departure).toBeUndefined();
+    expect(review.explanation).toContain('Your 15 BB raise covers the 10 BB effective stack');
+  });
+
+  it('still calls a raise smaller than the effective stack a sizing departure', () => {
+    const { hand, hero } = coShove();
+    const review = reviewPracticeDecision(hand, replayHand(hand), { seat: hero, type: 'raise', to: 600 }, { charts: library })!;
+    expect(review).toMatchObject({ kind: 'chart', frequency: 0, departure: 'sizing' });
+  });
+});

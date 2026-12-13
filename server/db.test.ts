@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { BUILT_IN_PRESETS, newHand } from '../src/engine/hand.ts';
 import { HYPER_DEFAULTS } from '../src/engine/tournament.ts';
 import { tournamentBankroll } from '../src/engine/tournamentBankroll.ts';
+import { reviewPracticeDecision } from '../src/engine/practiceReview.ts';
+import { replayHand } from '../src/engine/replay.ts';
 import { Store } from './db.ts';
 
 const dirs: string[] = [];
@@ -82,6 +84,39 @@ describe('Store', () => {
     } finally { reopened.close(); }
   });
 
+  it('re-grades a saved shove past the effective stack as the chart all-in on upgrade, leaving smaller raises alone', () => {
+    const file = tempFile();
+    let store = new Store(file);
+    const settings = BUILT_IN_PRESETS.find((p) => p.settings.game.type === 'tournament')!.settings;
+    // Hero on the CO with 15 BB and 22 against 10 BB stacks; the 10 BB chart shoves 22.
+    const hand = { ...newHand({ ...settings, tableSize: 6 }, 'over-shove', '2026-12-07T00:00:00.000Z'), label: 'Over-shove' };
+    const positions = replayHand(hand).positions;
+    const seatOf = (name: string) => Number(Object.entries(positions).find(([, n]) => n === name)![0]);
+    const hero = seatOf('CO');
+    hand.seats.forEach((seat) => { seat.stack = seat.seat === hero ? 1500 : 1000; });
+    Object.assign(hand, { heroSeat: hero, holeCards: { [hero]: ['2s', '2d'] }, actions: [
+      { seat: seatOf('UTG'), type: 'fold' }, { seat: seatOf('HJ'), type: 'fold' }, { seat: hero, type: 'raise', to: 1500 },
+      { seat: seatOf('BTN'), type: 'fold' }, { seat: seatOf('SB'), type: 'fold' }, { seat: seatOf('BB'), type: 'fold' }] });
+    const chart = store.getChart('starter-mtt-10-co-open')!;
+    const graded = reviewPracticeDecision({ ...hand, actions: hand.actions.slice(0, 2) }, replayHand({ ...hand, actions: hand.actions.slice(0, 2) }),
+      hand.actions[2], { charts: [chart] })!;
+    expect(graded).toMatchObject({ kind: 'chart', frequency: 100 });
+    // What the earlier release saved for the same decision.
+    hand.decisionReviews = [{ ...graded, frequency: 0, departure: 'sizing', chosen: 'All-in (15 BB)', explanation: 'Sizing departure.' }];
+    store.saveHand(hand);
+    store.db.exec('DELETE FROM schema_migrations WHERE version = 24');
+    store.close();
+
+    store = new Store(file);
+    try {
+      const saved = store.getHand('over-shove')!;
+      expect(saved.hand.decisionReviews![0]).toMatchObject({ frequency: 100, chosen: 'All-in (15 BB)', chart: { id: 'starter-mtt-10-co-open', revision: chart.revision } });
+      expect(saved.hand.decisionReviews![0].departure).toBeUndefined();
+      const revision = store.db.prepare('SELECT data FROM hand_revisions WHERE hand_id = ? AND revision = ?').get('over-shove', saved.revision) as { data: string };
+      expect(JSON.parse(revision.data).decisionReviews[0].frequency).toBe(100);
+    } finally { store.close(); }
+  });
+
   it('persists hands, revisions, and presets across reopen', () => {
     const file = tempFile();
     const settings = BUILT_IN_PRESETS[0].settings;
@@ -94,7 +129,7 @@ describe('Store', () => {
     store.close();
 
     store = new Store(file);
-    expect(store.schemaVersion()).toBe(23);
+    expect(store.schemaVersion()).toBe(24);
     const loaded = store.getHand('hand-1');
     expect(loaded?.revision).toBe(2);
     expect(loaded?.hand.actions).toEqual([{ seat: 3, type: 'fold' }, { seat: 4, type: 'raise', to: 300 }]);

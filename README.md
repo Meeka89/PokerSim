@@ -120,7 +120,7 @@ Schema 18 adds the contextual rules as a new revision of existing profiles and k
 
 ## Decision review by street
 
-Step through a saved hand to see each hero decision. Preflop percentages come from an applicable chart, with its revision, supported actions and size mix. Uncovered spots show why the chart could not match. Tournament charts use chip EV. For an older hand without an applicable saved reference, the replay labels a matching reference from the current library.
+Step through a saved hand to see each hero decision. A raise past the effective stack counts as the chart's all-in: shoving 15 BB when everyone left has 10 BB is the same play as the chart's 10 BB shove, and the review says so. Preflop percentages come from an applicable chart, with its revision, supported actions and size mix. Uncovered spots show why the chart could not match. Tournament charts use chip EV. For an older hand without an applicable saved reference, the replay labels a matching reference from the current library.
 
 Postflop review shows the made hand, board texture, position, pot, stack-to-pot ratio, and the price of a call. For a heads-up call that closes betting into a single pot, available saved opponent assumptions let the app weight the possible holdings by earlier actions and enumerate the remaining boards. The resulting equity and call EV are conditional estimates in chips before rake. Exact strategy frequencies also depend on the ranges, betting tree and equity objective used for a solution. [GTO Wizard custom solutions](https://help.gtowizard.com/how-to-build-custom-solutions/)
 

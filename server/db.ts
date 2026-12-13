@@ -30,7 +30,7 @@ import { sevenMaxDeepTournamentCharts } from '../src/engine/sevenMaxDeepTourname
 import { multiwayCharts, sixMaxBlindLimpCharts } from '../src/engine/multiwayCharts.ts';
 import { SEVEN_MAX_35_CALL_RANGES } from '../src/engine/sevenMax35TournamentCalls.ts';
 import { reviewIcmSpot, type IcmAttempt, type IcmChoice, type IcmPracticeInput } from '../src/engine/icmPractice.ts';
-import { legacyChartReference, reviewsForReplay } from '../src/engine/practiceReview.ts';
+import { legacyChartReference, regradeSizingDepartures, reviewsForReplay } from '../src/engine/practiceReview.ts';
 import { randomSeed } from '../src/engine/drill.ts';
 import {
   actInTournament, dealTournamentHand, enterTournamentLate, newTournament, playOutTournament, simulateRegistrationRounds, tournamentSummary, tournamentView,
@@ -325,6 +325,27 @@ const MIGRATIONS: Migration[] = [
   // Existing spots, edited or deleted, are left alone.
   (db) => {
     installStudyCharts(db, multiwayCharts(new Date().toISOString()), [], { insert: 'Multiway study starter', update: '' }, () => false);
+  },
+  // 24: a raise past the effective stack is the chart's all-in. Re-grade saved preflop sizing departures that were raises
+  // against the chart revision each used, in the hand and its current revision (reviews are derived, not entered).
+  (db) => {
+    const rows = db.prepare(`SELECT h.id, h.revision, h.data FROM hands h WHERE h.deleted_at IS NULL AND h.data LIKE '%"departure":"sizing"%'`).all() as
+      { id: string; revision: number; data: string }[];
+    const chartRow = db.prepare('SELECT data, revision, saved_at, note FROM chart_revisions WHERE chart_id = ? AND revision = ?');
+    const chartFor = (id: string, revision: number) => {
+      const row = chartRow.get(id, revision) as { data: string; revision: number; saved_at: string; note: string } | undefined;
+      return row ? { chart: JSON.parse(row.data) as Chart, revision: row.revision, savedAt: row.saved_at, note: row.note } : null;
+    };
+    const updateHand = db.prepare('UPDATE hands SET data = ? WHERE id = ?');
+    const updateRevision = db.prepare('UPDATE hand_revisions SET data = ? WHERE hand_id = ? AND revision = ?');
+    for (const row of rows) {
+      const hand = JSON.parse(row.data) as HandRecord;
+      const reviews = regradeSizingDepartures(hand, chartFor);
+      if (!reviews) continue;
+      const data = JSON.stringify({ ...hand, decisionReviews: reviews });
+      updateHand.run(data, row.id);
+      updateRevision.run(data, row.id, row.revision);
+    }
   },
 ];
 

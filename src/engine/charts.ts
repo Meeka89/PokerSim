@@ -310,9 +310,17 @@ export function actionForChartOption(option: ChartOption, spot: ChartSpot, legal
 }
 
 export function rangeOptionForAction(chart: Chart, legal: LegalOptions, action: HandAction, bb?: Units, depthDifference?: Units): ChartOption | undefined {
-  return chart.options.find((option) => {
+  const exact = chart.options.find((option) => {
     const actual = actionForChartOption(option, chart.spot, legal, bb, depthDifference);
     return actual.type === action.type && actual.to === action.to;
+  });
+  if (exact || action.type !== 'raise' || action.to === undefined) return exact;
+  // The chart's all-in is sized to the effective stack. Raising more puts the same chips at risk against anyone who
+  // can call, so a bigger shove (or any raise past the effective stack) is the chart's all-in, not a sizing departure.
+  return chart.options.find((option) => {
+    if (!isAllIn(option, chart.spot)) return false;
+    const to = chartActionAmount(option, chart.spot, legal.maxTo, bb, depthDifference);
+    return to !== null && action.to! >= to;
   });
 }
 
